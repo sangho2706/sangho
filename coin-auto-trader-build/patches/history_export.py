@@ -24,6 +24,9 @@ except ImportError:
 
 TRADE_HEADERS = ["번호", "시각", "종목", "구분", "체결가(원)", "수량",
                  "거래금액(원)", "수수료(원)", "실현손익(원)", "모드", "전략", "매매 사유"]
+# 종목별로 묶어서 보여줄 때는 종목명이 그룹 제목에 나오므로 행에서는 뺀다.
+TRADE_HEADERS_GROUPED = ["번호", "시각", "구분", "체결가(원)", "수량",
+                        "거래금액(원)", "수수료(원)", "실현손익(원)", "모드", "전략", "매매 사유"]
 SESSION_HEADERS = ["번호", "시작 시각", "종료 시각", "구동 시간", "모드",
                    "배정 예산(원)", "시작 자산(원)", "종료 자산(원)",
                    "구간 손익(원)", "매매 횟수", "종료 사유"]
@@ -83,11 +86,17 @@ def session_seconds(start_iso: str, end_iso: Optional[str]) -> float:
 # 표 만들기
 # --------------------------------------------------------------------------
 
-def trade_rows(db) -> list[list]:
+def market_display_name(market: str, name_map: Optional[dict] = None) -> str:
+    """'KRW-BTC' -> '비트코인 (KRW-BTC)'. 한글 이름을 모르면 코드 그대로 보여준다."""
+    name = (name_map or {}).get(market)
+    return f"{name} ({market})" if name else market
+
+
+def trade_rows(db, name_map: Optional[dict] = None) -> list[list]:
     rows = []
     for i, t in enumerate(db.all_trades(), 1):
         rows.append([
-            i, _fmt_dt(t["ts"]), t["market"],
+            i, _fmt_dt(t["ts"]), market_display_name(t["market"], name_map),
             "매수" if t["side"] == "buy" else "매도",
             round(t["price"], 2), round(t["volume"], 8),
             round(t["krw_amount"], 0), round(t["fee_krw"], 0),
@@ -96,6 +105,40 @@ def trade_rows(db) -> list[list]:
             t["strategy"] or "", t["reason"] or "",
         ])
     return rows
+
+
+def trade_rows_grouped(db, name_map: Optional[dict] = None) -> list[dict]:
+    """매매 이력을 종목별로 묶는다.
+
+    '종목이 언제 팔렸는지 하나하나 찾아야 한다'는 문제를 풀기 위한 것이다.
+    한 종목의 매수/매도를 한데 모아, 그 안에서는 시간순으로 보여준다.
+    종목 사이의 순서는 가장 최근에 거래된 종목이 위로 오게 한다.
+
+    반환값: [{"market": "KRW-BTC", "name": "비트코인 (KRW-BTC)",
+             "rows": [[...], ...], "pnl": 합계 실현손익}, ...]
+    """
+    by_market: dict[str, dict] = {}
+    for i, t in enumerate(db.all_trades(), 1):
+        m = t["market"]
+        g = by_market.setdefault(m, {"market": m, "rows": [], "pnl": 0.0})
+        g["rows"].append([
+            i, _fmt_dt(t["ts"]),
+            "매수" if t["side"] == "buy" else "매도",
+            round(t["price"], 2), round(t["volume"], 8),
+            round(t["krw_amount"], 0), round(t["fee_krw"], 0),
+            round(t["realized_pnl_krw"], 0) if t["realized_pnl_krw"] is not None else "",
+            "실거래" if t["mode"] == "live" else "모의",
+            t["strategy"] or "", t["reason"] or "",
+        ])
+        if t["realized_pnl_krw"]:
+            g["pnl"] += t["realized_pnl_krw"]
+        g["last_ts"] = t["ts"]   # db.all_trades() 가 시간 오름차순이라 마지막 값이 최신
+
+    groups = sorted(by_market.values(), key=lambda g: g["last_ts"], reverse=True)
+    for g in groups:
+        g["name"] = market_display_name(g["market"], name_map)
+        del g["last_ts"]
+    return groups
 
 
 def session_rows(db) -> list[list]:
@@ -197,14 +240,15 @@ def _write_sheet(wb, title: str, headers: list[str], rows: list[list]) -> None:
     _autosize(ws)
 
 
-def export(db, out_dir: Path, filename_stem: str = "") -> Path:
+def export(db, out_dir: Path, filename_stem: str = "",
+          name_map: Optional[dict] = None) -> Path:
     """이력 전체를 파일로 저장하고 저장 경로를 돌려준다."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = filename_stem or ("투자이력_" + datetime.now().strftime("%Y%m%d_%H%M"))
 
     sheets = [
-        ("매매 이력", TRADE_HEADERS, trade_rows(db)),
+        ("매매 이력", TRADE_HEADERS, trade_rows(db, name_map)),
         ("일별 요약", DAILY_HEADERS, daily_rows(db)),
         ("구동 이력", SESSION_HEADERS, session_rows(db)),
         ("상승 기록", RISE_HEADERS, rise_rows(db)),

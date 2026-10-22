@@ -11,6 +11,9 @@
 """
 from __future__ import annotations
 
+import json
+import threading
+import time
 from dataclasses import dataclass
 from typing import Optional
 
@@ -19,7 +22,86 @@ try:
 except ImportError:  # pyupbit 미설치 상태에서도 백테스트 등은 동작하게
     pyupbit = None
 
+from app_paths import BASE_DIR
+
 UPBIT_FEE_RATE = 0.0005  # 업비트 기본 원화마켓 수수료 0.05% (변경될 수 있으니 실거래 전 확인)
+
+_MARKET_NAMES_CACHE_FILE = BASE_DIR / "data" / "market_names_cache.json"
+_MARKET_NAMES_TTL_SEC = 7 * 86400        # 성공하면 일주일은 다시 안 받아온다
+_MARKET_NAMES_RETRY_SEC = 300            # 실패해도 5분 안에는 다시 시도하지 않는다
+_market_names_mem: dict[str, str] = {}
+_market_names_mem_ts: float = 0.0
+_market_names_last_attempt: float = 0.0
+_market_names_fetch_lock = threading.Lock()
+_market_names_loaded_from_disk = False
+
+
+def _fetch_market_names_blocking() -> dict[str, str]:
+    import requests
+    resp = requests.get("https://api.upbit.com/v1/market/all",
+                        params={"isDetails": "false"}, timeout=5)
+    resp.raise_for_status()
+    data = resp.json()
+    return {item["market"]: item["korean_name"] for item in data}
+
+
+def _background_refresh() -> None:
+    global _market_names_mem, _market_names_mem_ts
+    try:
+        names = _fetch_market_names_blocking()
+    except Exception:
+        return  # 실패 - 기존 캐시(있다면)를 그대로 쓴다
+    if not names:
+        return
+    _market_names_mem = names
+    _market_names_mem_ts = time.time()
+    try:
+        _MARKET_NAMES_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _MARKET_NAMES_CACHE_FILE.write_text(
+            json.dumps(names, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass  # 캐시 저장 실패해도 이번 조회 결과는 메모리에 남아 있으니 괜찮다
+
+
+def get_market_names() -> dict[str, str]:
+    """업비트 마켓 코드 -> 한글 이름 매핑 (예: 'KRW-BTC' -> '비트코인').
+
+    리포트 화면의 매매 이력을 종목명으로 읽기 쉽게 보여주는 데 쓰인다.
+    인증이 필요 없는 공개 API 라 봇이 꺼져 있어도, API 키가 없어도 동작한다.
+
+    리포트 탭은 5초마다 자동 새로고침되는데(REFRESH_MS), 이 함수가 매번
+    네트워크 응답을 기다리면 그동안 화면 전체가 멈춘 것처럼 보인다. 그래서
+    실제 조회는 항상 백그라운드 스레드에서 하고, 이 함수 자체는 즉시
+    (지금까지 받아온) 캐시를 돌려준다 - 처음 몇 번은 빈 dict 일 수 있지만
+    (그러면 마켓 코드를 그대로 보여줌), 곧 이름이 채워진다. 오프라인이면
+    디스크에 저장해둔 지난 조회 결과를 쓰고, 그것도 없으면 계속 마켓
+    코드만 보여준다 - 실패해도 화면이 멈추거나 깨지지 않는다.
+    """
+    global _market_names_last_attempt, _market_names_loaded_from_disk
+
+    if not _market_names_mem and not _market_names_loaded_from_disk:
+        _market_names_loaded_from_disk = True
+        try:
+            _load_from_disk()
+        except (OSError, ValueError):
+            pass
+
+    now = time.time()
+    fresh = _market_names_mem and now - _market_names_mem_ts < _MARKET_NAMES_TTL_SEC
+    cooling_down = now - _market_names_last_attempt < _MARKET_NAMES_RETRY_SEC
+    if not fresh and not cooling_down and _market_names_fetch_lock.acquire(blocking=False):
+        _market_names_last_attempt = now
+        try:
+            threading.Thread(target=_background_refresh, daemon=True).start()
+        finally:
+            _market_names_fetch_lock.release()
+
+    return _market_names_mem
+
+
+def _load_from_disk() -> None:
+    global _market_names_mem
+    _market_names_mem = json.loads(_MARKET_NAMES_CACHE_FILE.read_text(encoding="utf-8"))
 
 
 @dataclass

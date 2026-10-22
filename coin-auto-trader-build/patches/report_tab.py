@@ -131,6 +131,105 @@ class _Table(ttk.Frame):
             self.tree.insert("", "end", values=shown, tags=(tag,) if tag else ())
 
 
+class _GroupedTradeTable(ttk.Frame):
+    """매매 이력을 종목별로 묶어서 보여주는 표.
+
+    종목(부모 행)을 클릭해 접고 펼 수 있다. 한 종목의 매수/매도가 전부
+    한 묶음 안에 있으므로, '이 종목 언제 팔았지' 를 찾으려고 전체 목록을
+    위아래로 훑을 필요가 없다.
+    """
+
+    def __init__(self, parent, headers: list[str], widths: list[int] | None = None,
+                 empty_text: str = "아직 기록이 없습니다."):
+        super().__init__(parent)
+        self.headers = headers
+        self.empty_text = empty_text
+
+        self.tree = ttk.Treeview(self, columns=headers, show="tree headings", height=14)
+        self.tree.heading("#0", text="종목 (매매 횟수 · 실현손익 합계)")
+        self.tree.column("#0", width=320, anchor="w", stretch=False)
+        for i, h in enumerate(headers):
+            self.tree.heading(h, text=h)
+            w = (widths[i] if widths and i < len(widths) else 100)
+            wide = w >= 200
+            self.tree.column(h, width=w, anchor=("w" if wide else "center"), stretch=wide)
+
+        ysb = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
+        xsb = ttk.Scrollbar(self, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=ysb.set, xscrollcommand=xsb.set)
+
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        ysb.grid(row=0, column=1, sticky="ns")
+        xsb.grid(row=1, column=0, sticky="ew")
+        self.rowconfigure(0, weight=1)
+        self.columnconfigure(0, weight=1)
+
+        self.tree.tag_configure("profit", foreground="#c5221f")
+        self.tree.tag_configure("loss", foreground="#1a73e8")
+        self.tree.tag_configure("group_profit", foreground="#c5221f",
+                                font=("", 9, "bold"), background="#eef2f8")
+        self.tree.tag_configure("group_loss", foreground="#1a73e8",
+                                font=("", 9, "bold"), background="#eef2f8")
+        self.tree.tag_configure("group_flat", font=("", 9, "bold"), background="#eef2f8")
+
+        self.empty_label = ttk.Label(self, text=empty_text, foreground="#8a8a8a")
+
+    @staticmethod
+    def _with_commas(value) -> str:
+        if value is None or value == "":
+            return ""
+        try:
+            v = float(value)
+        except (TypeError, ValueError):
+            return str(value)
+        if v == int(v) and abs(v) < 1e15:
+            return f"{int(v):,}"
+        return f"{v:,.2f}"
+
+    def set_groups(self, groups: list[dict], pnl_col: int | None = None,
+                   comma_cols: tuple[int, ...] = ()) -> None:
+        """groups: history_export.trade_rows_grouped() 가 돌려주는 형식."""
+        # 새로고침 때마다 접은 상태가 풀리면 거슬리므로, 사용자가 접었던
+        # 종목은 그대로 접힌 채로 다시 그린다 (처음엔 전부 펼침).
+        closed_before = {iid for iid in self.tree.get_children()
+                         if not self.tree.item(iid, "open")}
+        self.tree.delete(*self.tree.get_children())
+        if not groups:
+            self.empty_label.place(relx=0.5, rely=0.5, anchor="center")
+            return
+        self.empty_label.place_forget()
+
+        for g in groups:
+            market = g["market"]
+            pnl = g.get("pnl", 0.0)
+            pnl_text = f"{pnl:+,.0f}원" if pnl else "0원"
+            label = f"{g['name']}  ({len(g['rows'])}건, {pnl_text})"
+            gtag = "group_profit" if pnl > 0 else "group_loss" if pnl < 0 else "group_flat"
+            self.tree.insert(
+                "", "end", iid=market, text=label,
+                values=[""] * len(self.headers), tags=(gtag,),
+                open=(market not in closed_before),
+            )
+            for idx, r in enumerate(g["rows"]):
+                tag = ""
+                if pnl_col is not None and pnl_col < len(r):
+                    try:
+                        v = float(r[pnl_col])
+                        tag = "profit" if v > 0 else "loss" if v < 0 else ""
+                    except (TypeError, ValueError):
+                        tag = ""
+                shown = []
+                for i, c in enumerate(r):
+                    if c is None:
+                        shown.append("")
+                    elif i in comma_cols:
+                        shown.append(self._with_commas(c))
+                    else:
+                        shown.append(c)
+                self.tree.insert(market, "end", iid=f"{market}#{idx}",
+                                 values=shown, tags=(tag,) if tag else ())
+
+
 class ReportTab(ttk.Frame):
     def __init__(self, parent, get_db, get_trader, reports_dir: Path,
                  model_path: Path | None = None):
@@ -195,9 +294,12 @@ class ReportTab(ttk.Frame):
         # --- 매매 이력 ---
         trade_tab = ttk.Frame(nb, padding=6)
         nb.add(trade_tab, text="매매 이력")
-        self.trade_table = _Table(
-            trade_tab, hx.TRADE_HEADERS,
-            widths=[46, 158, 92, 52, 108, 104, 108, 80, 104, 58, 104, 240],
+        ttk.Label(trade_tab, foreground="#666",
+                  text="종목별로 묶여 있습니다. 종목 이름을 클릭하면 접고 펼 수 있습니다."
+                  ).pack(anchor="w", pady=(0, 4))
+        self.trade_table = _GroupedTradeTable(
+            trade_tab, hx.TRADE_HEADERS_GROUPED,
+            widths=[46, 158, 52, 108, 104, 108, 80, 104, 58, 104, 240],
             empty_text="아직 매매 기록이 없습니다. 봇을 실행하면 여기에 쌓입니다.")
         self.trade_table.pack(fill="both", expand=True)
 
@@ -364,8 +466,14 @@ class ReportTab(ttk.Frame):
         self.pnl_panel.set_data(hx.daily_pnl_series(db))
 
         # --- 표 ---
-        self.trade_table.set_rows(hx.trade_rows(db), pnl_col=8,
-                                  comma_cols=(4, 6, 7, 8))
+        try:
+            import exchange
+            self._name_map = exchange.get_market_names()
+        except Exception:
+            self._name_map = getattr(self, "_name_map", {}) or {}
+        self.trade_table.set_groups(
+            hx.trade_rows_grouped(db, self._name_map), pnl_col=7,
+            comma_cols=(3, 5, 6, 7))
         self.rise_table.set_rows(hx.rise_rows(db), pnl_col=4, comma_cols=(2, 3))
         self.session_table.set_rows(hx.session_rows(db), pnl_col=8,
                                     comma_cols=(5, 6, 7, 8))
