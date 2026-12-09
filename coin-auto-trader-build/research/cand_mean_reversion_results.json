@@ -1,0 +1,305 @@
+{
+ "in_sample": [
+  "2026-06-10 21:15:00+00:00",
+  "2026-10-07 02:00:00+00:00"
+ ],
+ "out_of_sample": [
+  "2026-10-07 02:15:00+00:00",
+  "2026-12-09 17:30:00+00:00"
+ ],
+ "n_combinations_tried": 49,
+ "markets": [
+  "KRW-ADA",
+  "KRW-ALGO",
+  "KRW-AUCTION",
+  "KRW-AXIS",
+  "KRW-BLEND",
+  "KRW-BMT",
+  "KRW-BTC",
+  "KRW-CAP",
+  "KRW-CASHCAT",
+  "KRW-CP",
+  "KRW-DOGE",
+  "KRW-DOS",
+  "KRW-ENA",
+  "KRW-ETH",
+  "KRW-FF",
+  "KRW-HOME",
+  "KRW-KAT",
+  "KRW-LINK",
+  "KRW-NEAR",
+  "KRW-NMR",
+  "KRW-ONDO",
+  "KRW-PIEVERSE",
+  "KRW-PONS",
+  "KRW-PUFFER",
+  "KRW-SLX",
+  "KRW-SOL",
+  "KRW-TREE",
+  "KRW-TRUST",
+  "KRW-UP2",
+  "KRW-WET",
+  "KRW-WLFI",
+  "KRW-XLM",
+  "KRW-XPL",
+  "KRW-XRP",
+  "KRW-ZETA"
+ ],
+ "variants": {
+  "A_15m_rsi_dip_uptrend": {
+   "params": {
+    "tf": "15min",
+    "p": 4,
+    "thr": 5,
+    "hold": 48
+   },
+   "in_sample": {
+    "ret_pct": -36.9309994906042,
+    "gross_ret_pct": 94.01658905932462,
+    "maxdd_pct": -38.87500266439663,
+    "n_trades": 2812.0,
+    "trades_per_week": 166.51956291857596,
+    "win_rate": 0.5021337126600285,
+    "avg_trade_pct": -0.0791445650996098,
+    "gross_avg_trade_pct": 0.12080543033266151,
+    "avg_bars_held": 5.538762446657183,
+    "avg_invested": 0.2735562014514539
+   },
+   "out_of_sample": {
+    "ret_pct": -48.84668976554436,
+    "maxdd_pct": -48.9574322394969,
+    "sharpe": -9.9751322351285,
+    "n_trades": 984.0,
+    "trades_per_week": 108.22389525368249,
+    "win_rate": 0.4928861788617886,
+    "avg_trade_pct": -0.3331987312336349,
+    "median_trade_pct": -0.03003859729422964,
+    "avg_bars_held": 5.830284552845528,
+    "profit_factor": 0.6485865504290308,
+    "exposure": 0.5183306055646482,
+    "avg_invested": 0.18721228441149415,
+    "gross_ret_pct": -26.347792391889215,
+    "gross_avg_trade_pct": -0.14879199397540224,
+    "stress_ret_pct": -64.14171139381799,
+    "stress_maxdd_pct": -64.18227121870805,
+    "btc_bh_pct": -40.35795708800997,
+    "ew_bh_pct": -35.485996719800625,
+    "cost_drag_pct_pts": 22.498897373655147,
+    "exit_reasons": {
+     "signal": 863,
+     "stop_loss": 118,
+     "end_of_data": 3
+    },
+    "worst_market": "KRW-CAP -67,590",
+    "best_market": "KRW-BMT 16,937",
+    "n_markets_traded": 33.0,
+    "pnl_first_half_krw": -215045.08797280732,
+    "pnl_second_half_krw": -273421.80968264095
+   }
+  },
+  "B_1h_bollinger_dip_uptrend": {
+   "params": {
+    "tf": "1h",
+    "k": 1.5,
+    "hold": 24,
+    "stop": null
+   },
+   "in_sample": {
+    "ret_pct": 22.86799285428249,
+    "gross_ret_pct": 39.571201943299506,
+    "maxdd_pct": -14.718522096500031,
+    "n_trades": 318.0,
+    "trades_per_week": 18.824524312896408,
+    "win_rate": 0.6194968553459119,
+    "avg_trade_pct": 0.34629676060982495,
+    "gross_avg_trade_pct": 0.5472153341482324,
+    "avg_bars_held": 12.254716981132075,
+    "avg_invested": 0.27248349916552306
+   },
+   "out_of_sample": {
+    "ret_pct": -13.285428408941524,
+    "maxdd_pct": -18.72615528775883,
+    "sharpe": -1.8253695190759054,
+    "n_trades": 106.0,
+    "trades_per_week": 11.662082514734776,
+    "win_rate": 0.4811320754716981,
+    "avg_trade_pct": -0.620495789510997,
+    "median_trade_pct": -0.1998250999500073,
+    "avg_bars_held": 13.754716981132075,
+    "profit_factor": 0.7532069770681945,
+    "exposure": 0.5527177472167649,
+    "avg_invested": 0.187204552140102,
+    "gross_ret_pct": -9.539266588080764,
+    "gross_avg_trade_pct": -0.4215129782911669,
+    "stress_ret_pct": -16.872131428174242,
+    "stress_maxdd_pct": -20.146920890730293,
+    "btc_bh_pct": -40.2968773213599,
+    "ew_bh_pct": -35.44431416800345,
+    "cost_drag_pct_pts": 3.7461618208607597,
+    "exit_reasons": {
+     "signal": 80,
+     "time": 24,
+     "end_of_data": 2
+    },
+    "worst_market": "KRW-NEAR -61,576",
+    "best_market": "KRW-PIEVERSE 95,074",
+    "n_markets_traded": 29.0,
+    "pnl_first_half_krw": -135382.86085490897,
+    "pnl_second_half_krw": 2528.576765493519
+   }
+  },
+  "C_1h_short_rsi_dip_uptrend": {
+   "params": {
+    "tf": "1h",
+    "p": 3,
+    "thr": 15,
+    "trend": 100
+   },
+   "in_sample": {
+    "ret_pct": 9.062883559222957,
+    "gross_ret_pct": 86.31563511631693,
+    "maxdd_pct": -23.388532265320883,
+    "n_trades": 1343.0,
+    "trades_per_week": 79.50105708245243,
+    "win_rate": 0.5405807892777365,
+    "avg_trade_pct": 0.041096071692032034,
+    "gross_avg_trade_pct": 0.24092243065428706,
+    "avg_bars_held": 3.4162323157110945,
+    "avg_invested": 0.3223897855161385
+   },
+   "out_of_sample": {
+    "ret_pct": -37.50570727403462,
+    "maxdd_pct": -42.80397956895532,
+    "sharpe": -5.465017603990878,
+    "n_trades": 634.0,
+    "trades_per_week": 69.7524557956778,
+    "win_rate": 0.5094637223974764,
+    "avg_trade_pct": -0.35519692698380373,
+    "median_trade_pct": 0.038795493390952895,
+    "avg_bars_held": 3.2602523659305995,
+    "profit_factor": 0.6963181567400355,
+    "exposure": 0.6240995415848068,
+    "avg_invested": 0.27042628674729435,
+    "gross_ret_pct": -20.23130014591431,
+    "gross_avg_trade_pct": -0.16359880872463703,
+    "stress_ret_pct": -51.108152907185996,
+    "stress_maxdd_pct": -53.38954026002426,
+    "btc_bh_pct": -40.2968773213599,
+    "ew_bh_pct": -35.44431416800345,
+    "cost_drag_pct_pts": 17.27440712812031,
+    "exit_reasons": {
+     "signal": 513,
+     "stop_loss": 118,
+     "end_of_data": 3
+    },
+    "worst_market": "KRW-CAP -66,710",
+    "best_market": "KRW-PIEVERSE 29,903",
+    "n_markets_traded": 33.0,
+    "pnl_first_half_krw": -228869.87066955742,
+    "pnl_second_half_krw": -146187.2020707893
+   }
+  },
+  "D_repaired_rsi_ma_cross_slow": {
+   "params": {
+    "tf": "4h",
+    "short": 10,
+    "long": 30,
+    "trail": false
+   },
+   "in_sample": {
+    "ret_pct": 39.87681731069242,
+    "gross_ret_pct": 46.25584822829174,
+    "maxdd_pct": -18.374247364292184,
+    "n_trades": 111.0,
+    "trades_per_week": 6.566197183098591,
+    "win_rate": 0.24324324324324326,
+    "avg_trade_pct": 1.9924727086707819,
+    "gross_avg_trade_pct": 2.2034457875683193,
+    "avg_bars_held": 18.117117117117118,
+    "avg_invested": 0.5766598507501499
+   },
+   "out_of_sample": {
+    "ret_pct": -34.7616286626011,
+    "maxdd_pct": -44.88748620425292,
+    "sharpe": -3.774720741685523,
+    "n_trades": 79.0,
+    "trades_per_week": 8.68586387434555,
+    "win_rate": 0.1518987341772152,
+    "avg_trade_pct": -2.6599648511854497,
+    "median_trade_pct": -5.142428761874973,
+    "avg_bars_held": 9.126582278481013,
+    "profit_factor": 0.2523395205763844,
+    "exposure": 0.7931937172774869,
+    "avg_invested": 0.38953391739065163,
+    "gross_ret_pct": -33.02536823623933,
+    "gross_avg_trade_pct": -2.4951288621157177,
+    "stress_ret_pct": -36.14364430840392,
+    "stress_maxdd_pct": -45.86462368911746,
+    "btc_bh_pct": -40.33500158727843,
+    "ew_bh_pct": -35.44831730025761,
+    "cost_drag_pct_pts": 1.736260426361767,
+    "exit_reasons": {
+     "stop_loss": 50,
+     "signal": 24,
+     "end_of_data": 5
+    },
+    "worst_market": "KRW-NEAR -50,550",
+    "best_market": "KRW-ZETA 39,831",
+    "n_markets_traded": 30.0,
+    "pnl_first_half_krw": -233790.5936602693,
+    "pnl_second_half_krw": -113825.69296574133
+   }
+  },
+  "E_C_plus_btc_gate": {
+   "params": {
+    "tf": "1h",
+    "p": 3,
+    "thr": 15,
+    "trend": 100,
+    "btc_gate": true
+   },
+   "in_sample": {
+    "ret_pct": -1.724543045708482,
+    "gross_ret_pct": 37.803692880645734,
+    "maxdd_pct": -17.05515218893362,
+    "n_trades": 836.0,
+    "trades_per_week": 49.48837209302326,
+    "win_rate": 0.5311004784688995,
+    "avg_trade_pct": -0.003336071631839424,
+    "gross_avg_trade_pct": 0.19910898234636412,
+    "avg_bars_held": 3.425837320574163,
+    "avg_invested": 0.2012557654094853
+   },
+   "out_of_sample": {
+    "ret_pct": -20.348362615335247,
+    "maxdd_pct": -21.531227090740636,
+    "sharpe": -5.529081116915764,
+    "n_trades": 73.0,
+    "trades_per_week": 8.031434184675836,
+    "win_rate": 0.3698630136986301,
+    "avg_trade_pct": -1.5258017422419767,
+    "median_trade_pct": -1.0989257747252346,
+    "avg_bars_held": 4.301369863013699,
+    "profit_factor": 0.2331607677970667,
+    "exposure": 0.07269155206286837,
+    "avg_invested": 0.04108962394331546,
+    "gross_ret_pct": -17.691655003057104,
+    "gross_avg_trade_pct": -1.3045478697250306,
+    "stress_ret_pct": -22.316829323833964,
+    "stress_maxdd_pct": -23.16150818496665,
+    "btc_bh_pct": -40.2968773213599,
+    "ew_bh_pct": -35.44431416800345,
+    "cost_drag_pct_pts": 2.6567076122781437,
+    "exit_reasons": {
+     "signal": 52,
+     "stop_loss": 21
+    },
+    "worst_market": "KRW-ENA -30,375",
+    "best_market": "KRW-TRUST 4,121",
+    "n_markets_traded": 26.0,
+    "pnl_first_half_krw": -165080.70481921945,
+    "pnl_second_half_krw": -38402.921334133134
+   }
+  }
+ }
+}

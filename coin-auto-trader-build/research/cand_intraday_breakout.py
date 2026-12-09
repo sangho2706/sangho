@@ -184,12 +184,12 @@ def forward_stats(p, sig, horizons, fee, slip, label):
     cost = (1 - slip) * (1 - fee) / ((1 + slip) * (1 + fee))
     for h in horizons:
         r = (o_ff.shift(-1 - h) / o_fill) * cost - 1
-        x = r.where(mask).stack()
+        x = r.where(mask).stack().dropna()
         rows[f"{h}bars"] = dict(n=len(x), mean=x.mean(), median=x.median(),
                                 win=(x > 0).mean(), p10=x.quantile(0.1), p90=x.quantile(0.9))
     # did price reach +15% above the fill within 24 bars of the fill?
     fwd_hi = hi[::-1].rolling(PUMP_BARS, min_periods=1).max()[::-1].shift(-1)
-    hit = (fwd_hi / o_fill >= 1 + PUMP_PCT).where(mask).stack()
+    hit = (fwd_hi / o_fill >= 1 + PUMP_PCT).astype(float).where(mask).stack().dropna()
     out = pd.DataFrame(rows).T
     out.index.name = label
     return out, float(hit.mean()) if len(hit) else np.nan, int(mask.to_numpy().sum())
