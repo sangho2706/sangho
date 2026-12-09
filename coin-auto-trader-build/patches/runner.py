@@ -23,6 +23,17 @@
   섞으면 실제 데이터로 검증한 규칙과 다른 것이 되기 때문이다.
   수익 전략이 아니라 비트코인을 들고 갈 때 손실을 줄이는 규칙이다.
 - rsi_ma: 예전 방식. 위 설명 그대로 동작한다.
+
+BTC 추세 모드의 실거래 안전장치 (실제 계좌와 장부가 어긋나지 않게)
+------------------------------------------------------------------
+- 매 주기 먼저 업비트 잔고를 읽는다. 읽지 못하면 그 주기에는 매매하지 않는다.
+- 업비트가 받지 않은 주문(거부/네트워크 오류)은 장부에 적지 않고 다음 주기에
+  다시 시도한다. 주문이 나갔는지 알 수 없으면 잔고로 확인될 때까지 새 주문을
+  내지 않는다 (같은 주문이 두 번 나가는 일을 막는다).
+- 매수 금액은 장부 현금과 실제 원화 잔고 중 작은 쪽으로 잡고, 장부에는 추정값이
+  아니라 업비트의 실제 체결 값(체결 수량, 체결 금액 + 수수료)을 적는다.
+- 장부에 있는 수량이 실제 계좌에 없으면(사용자가 앱에서 직접 판 경우 등) 한 번
+  경고하고 장부를 실제 잔고에 맞춘다. 그래야 다음 매수/매도 판단이 이어진다.
 """
 from __future__ import annotations
 
@@ -36,7 +47,7 @@ from typing import Callable, Optional
 
 from config import Settings, load_settings
 from db import Database
-from exchange import ExchangeClient
+from exchange import ExchangeClient, OrderError, UPBIT_FEE_RATE
 from ledger import AutoLedger, LedgerError
 from market_screener import scan_top_candidates
 from strategy import DEFAULT_STRATEGY, BtcTrendStrategy
@@ -54,6 +65,13 @@ MODE_RSI_MA = "rsi_ma"
 BTC_MARKET = "KRW-BTC"
 MIN_ORDER_KRW = 5000   # 업비트 원화마켓 최소 주문 금액
 LEGACY_CLEANUP_REASON = "BTC 추세 모드 전환 - 기존 보유 정리"
+OUTSIDE_SALE_REASON = "봇 밖에서 처분된 수량을 장부에서 정리 (실제 주문 아님, 금액은 현재가 추정)"
+DUST_WRITE_OFF_REASON = "5,000원 미만이라 업비트에서 팔 수 없어 장부에서 제외 (실제 주문 아님)"
+
+
+def ledger_state_path(settings: Settings):
+    """자동매매 장부 파일의 위치. 화면(app.py)이 시작 전에 파일이 있는지 볼 때도 쓴다."""
+    return settings.db_path.parent / "ledger_state.json"
 
 
 class SettingsError(Exception):
@@ -76,9 +94,8 @@ class TraderApp:
         self.exchange = ExchangeClient(
             settings.upbit_access_key, settings.upbit_secret_key, settings.live_trading
         )
-        self.ledger = AutoLedger(
-            settings.db_path.parent / "ledger_state.json", settings.auto_trading_budget_krw
-        )
+        self.ledger = AutoLedger(ledger_state_path(settings), settings.auto_trading_budget_krw)
+        self._check_ledger_file()
         if self.btc_trend_mode:
             self.strategy = BtcTrendStrategy(sma_days=settings.btc_trend_sma_days)
         else:
@@ -106,6 +123,11 @@ class TraderApp:
         self.trend_status: str = ""
         self.trend_detail: dict = {}
         self._last_trend_logged: str = ""
+        # 이번 주기에 '목표(보유/현금)대로 되지 못한 이유' 와 '매매를 막은 이유'.
+        # 화면의 추세 한 줄에 덧붙여, 목표와 실제가 다를 때 사용자가 알 수 있게 한다.
+        self._trend_issue: str = ""
+        self._trade_block: str = ""
+        self._log_seen: dict[str, str] = {}   # 같은 경고를 매 주기 되풀이하지 않기 위함
         self._last_scan_at: datetime | None = None
         self._last_scan_summary: str = ""
 
@@ -173,6 +195,45 @@ class TraderApp:
                 "후보로 삼고, 그 안에서 RSI+이동평균 전략이 매수 타이밍을 판단합니다.",
                 settings.market_rescan_interval_min, settings.top_n_markets,
             )
+
+    def _check_ledger_file(self) -> None:
+        """장부 파일을 못 읽었거나 새로 만든 경우의 처리.
+
+        장부를 잃은 채 실거래를 시작하면 봇이 이미 사 둔 코인을 모르고 예산만큼
+        또 산다. 그래서 읽지 못한 장부로는 실거래를 시작하지 않는다.
+        """
+        led = self.ledger
+        path = led.state_path
+        if led.load_error:
+            if self.settings.live_trading:
+                raise SettingsError(
+                    f"자동매매 장부 파일을 읽을 수 없습니다 ({path}): {led.load_error}. "
+                    "실거래에서는 장부 없이 시작하면 봇이 이미 사 둔 코인을 모르고 예산만큼 "
+                    "다시 살 수 있어 시작하지 않습니다. 해결 방법: (1) 같은 폴더의 "
+                    f"{led.backup_path.name} 을 {path.name} 으로 복사해 복구합니다. 단, "
+                    "백업은 마지막 저장 바로 전 내용이라 마지막 매매 한 건이 빠져 있을 수 "
+                    "있으니, 업비트 앱의 실제 보유와 다르면 (2)로 하세요. (2) 업비트 앱에서 "
+                    "자동매매로 산 코인을 직접 정리한 뒤 두 파일을 모두 지우고 다시 시작합니다."
+                )
+            log.warning(
+                "자동매매 장부 파일을 읽을 수 없어(%s) 새 장부로 시작합니다 (모의매매라 "
+                "실제 돈과는 무관). 읽지 못한 파일은 같은 폴더에 따로 보관합니다.",
+                led.load_error)
+        elif self.settings.live_trading and led.created_new:
+            log.warning(
+                "⚠️  자동매매 장부 파일이 없어 새 장부로 시작합니다 (현금 %s원, 보유 코인 "
+                "없음): %s. 예전에 다른 폴더에서 이 봇으로 실거래를 했다면 그때 산 코인은 "
+                "이 장부가 모릅니다 - 지금 중지하고 예전 폴더의 data 폴더를 이 프로그램 "
+                "옆으로 옮긴 뒤 다시 시작하세요.",
+                f"{led.cash_krw:,.0f}", path)
+
+    def _log_changed(self, key: str, level: int, message: str) -> None:
+        """같은 내용이 매 주기 되풀이될 때는 처음(그리고 내용이 바뀔 때)만 남긴다."""
+        if self._log_seen.get(key) == message:
+            log.debug("%s", message)
+            return
+        self._log_seen[key] = message
+        log.log(level, "%s", message)
 
     def _price_lookup(self, cache: dict):
         def _fn(market: str) -> float:
@@ -510,9 +571,20 @@ class TraderApp:
         price_cache: dict[str, float] = {}
         self._skip_counts = {}
         self._watchlist = [BTC_MARKET]
+        self._trend_issue = ""
+        self._trade_block = ""
+
+        # 0) 실거래: 실제 계좌부터 확인한다 (잔고 조회, 미확인 주문, 장부 대조).
+        if self.settings.live_trading:
+            try:
+                self._live_precheck(price_cache)
+            except Exception:
+                log.exception("실거래 사전 점검 중 오류 - 이번 주기는 매매하지 않습니다")
+                self._trade_block = "실거래 사전 점검 오류로 이번 주기 매매 보류"
 
         # 1) 예전 방식에서 남은 다른 코인을 먼저 정리한다 (판 돈까지 BTC 판단에 쓴다).
-        self._liquidate_legacy_positions(price_cache)
+        if not self._trade_block:
+            self._liquidate_legacy_positions(price_cache)
 
         # 2) 비트코인 판단과 주문
         try:
@@ -598,10 +670,155 @@ class TraderApp:
                 log.warning("%s 기존 보유 정리 매도가 실행되지 않았습니다 "
                             "(다음 주기에 다시 시도)", market)
 
+    # ---------- BTC 추세 모드: 실거래 계좌 확인 ----------
+
+    def _live_balances(self) -> Optional[dict]:
+        """실제 계좌 잔고 {통화: (주문 가능 수량, 주문에 묶인 수량)}. 조회 실패면 None.
+
+        '조회 실패' 와 '정말 0' 을 구분해야 한다. 실패를 0 으로 착각하면 사용자가
+        판 것으로 오해해 장부를 고치게 되고, 반대로 0 을 실패로 착각하면 영영
+        정리되지 않는다. 그래서 사유를 함께 주는 fetch_balances 를 쓴다.
+        """
+        try:
+            balances, error = self.exchange.fetch_balances()
+        except Exception as exc:
+            balances, error = [], f"{type(exc).__name__}: {exc}"
+        if error:
+            self._log_changed("balance", logging.WARNING,
+                              f"업비트 잔고를 조회하지 못했습니다 - 확인될 때까지 매매를 "
+                              f"보류합니다: {error}")
+            return None
+        self._log_seen.pop("balance", None)
+        out: dict[str, tuple[float, float]] = {}
+        for b in balances:
+            try:
+                out[str(b.get("currency"))] = (float(b.get("balance", 0) or 0),
+                                               float(b.get("locked", 0) or 0))
+            except (TypeError, ValueError):
+                continue
+        return out
+
+    def _live_precheck(self, price_cache: dict) -> None:
+        balances = self._live_balances()
+        if balances is None:
+            self._trade_block = "업비트 잔고 조회 실패로 이번 주기 매매 보류"
+            return
+        if self.ledger.pending_order:
+            self._resolve_pending_order(balances)
+        self._reconcile_ledger(balances, price_cache)
+
+    def _remember_pending_order(self, market: str, side: str, err: OrderError,
+                                request_amount: float, quote_price: float,
+                                reason: str) -> None:
+        """결과를 확인하지 못한 주문을 장부 파일에 적어 둔다.
+
+        확인이 끝날 때까지(다음 주기에 잔고를 읽어 비교) 새 주문을 내지 않는다.
+        프로그램을 껐다 켜도 유지된다.
+        """
+        before = err.before or {}
+        self.ledger.set_pending_order({
+            "market": market, "side": side,
+            "coin_before": float(before.get("coin", 0.0)),
+            "krw_before": float(before.get("krw", 0.0)),
+            "request_amount": float(request_amount),
+            "quote_price": float(quote_price),
+            "reason": reason,
+            "ts": datetime.now().isoformat(timespec="seconds"),
+        })
+        self._trade_block = "직전 주문의 결과를 확인하는 중이라 새 주문 보류"
+        log.error("[주문 확인 대기] %s 주문이 나갔는지 확인하지 못했습니다. 다음 주기에 "
+                  "업비트 잔고로 체결 여부를 확인하며, 그때까지 새 주문을 내지 않습니다.",
+                  market)
+
+    def _resolve_pending_order(self, balances: dict) -> None:
+        """결과를 몰랐던 주문이 체결됐는지 잔고 변화로 가려 장부에 반영한다."""
+        p = self.ledger.pending_order or {}
+        try:
+            market, side = str(p["market"]), str(p["side"])
+            before = {"coin": float(p["coin_before"]), "krw": float(p["krw_before"])}
+            request_amount = float(p["request_amount"])
+            quote_price = float(p["quote_price"])
+        except (KeyError, TypeError, ValueError):
+            log.error("확인 대기 중이던 주문 기록을 해석할 수 없어 지웁니다: %s", p)
+            self.ledger.set_pending_order(None)
+            return
+        currency = market.split("-")[1]
+        after = {"coin": sum(balances.get(currency, (0.0, 0.0))),
+                 "krw": sum(balances.get("KRW", (0.0, 0.0)))}
+        fill = ExchangeClient.fill_from_balance_change(
+            market, side, before, after, request_amount, quote_price)
+        side_kr = "매수" if side == "buy" else "매도"
+        if fill is None:
+            log.warning("[주문 확인] 응답을 받지 못했던 %s %s 주문은 체결되지 않은 것으로 "
+                        "확인했습니다 (잔고 변화 없음). 필요하면 이번 주기에 다시 주문합니다.",
+                        market, side_kr)
+        else:
+            reason = (str(p.get("reason") or "") +
+                      " (주문 응답을 받지 못해 잔고 변화로 체결을 확인)").strip()
+            log.warning("[주문 확인] 응답을 받지 못했던 %s %s 주문이 체결된 것을 잔고로 "
+                        "확인해 장부에 반영합니다.", market, side_kr)
+            if side == "buy":
+                self._book_buy(fill, reason)
+            else:
+                self._book_sell(fill, reason)
+        self.ledger.set_pending_order(None)
+
+    def _reconcile_ledger(self, balances: dict, price_cache: dict) -> None:
+        """장부에 있는 수량이 실제 계좌에 없으면 장부를 실제 잔고에 맞춘다.
+
+        사용자가 봇이 산 코인을 업비트 앱에서 직접 판 경우가 대표적이다. 그대로
+        두면 봇은 '보유 중' 이라 믿고 팔지도(잔고 없음) 사지도(이미 보유) 못한 채
+        멈춘다. 부족한 수량은 '봇 밖에서 처분됨' 으로 보고 장부에서 빼며, 판 돈은
+        계좌에 원화로 있을 것이므로 현재가 기준 추정 금액을 자동매매 현금에 적는다
+        (실제 매수는 어차피 실제 원화 잔고를 넘지 못한다). 조회에 '성공' 했을 때만
+        한다 - 조회 실패를 잔고 0 으로 착각하지 않는다.
+        """
+        for market in self._held_markets():
+            pos = self.ledger.get_position(market)
+            actual = sum(balances.get(market.split("-")[1], (0.0, 0.0)))
+            ledger_volume = pos.volume
+            if actual >= ledger_volume * (1 - 1e-9):
+                continue
+            missing = ledger_volume - actual
+            try:
+                if market not in price_cache:
+                    price_cache[market] = self.exchange.get_current_price(market)
+                price = price_cache[market]
+            except Exception:
+                self._log_changed(
+                    f"reconcile:{market}", logging.WARNING,
+                    f"{market}: 장부 수량({ledger_volume:.8f})이 실제 잔고({actual:.8f})보다 많지만 "
+                    "현재가를 조회하지 못해 장부 정리를 다음 주기로 미룹니다.")
+                continue
+            self._log_seen.pop(f"reconcile:{market}", None)
+            value = missing * price
+            if actual > 0 and value < MIN_ORDER_KRW:
+                # 예전 방식이 시세로 추정해 적은 수량과 실제 체결 수량의 작은 차이.
+                self.ledger.correct_volume(market, actual)
+                log.info("[장부 대조] %s 장부 수량 %.8f → 실제 잔고 %.8f 로 바로잡았습니다 "
+                         "(차이 약 %s원 - 추정 수량과 실제 체결 수량의 차이).",
+                         market, ledger_volume, actual, f"{value:,.0f}")
+                continue
+            fee = value * UPBIT_FEE_RATE
+            credit = value - fee
+            realized = self.ledger.record_sell(market, missing, credit, fee)
+            self.db.log_trade(market, "sell", price, missing, credit, fee,
+                              OUTSIDE_SALE_REASON, "live", self.strategy.name, realized)
+            log.warning(
+                "[장부 대조] %s: 자동매매 장부에는 %.8f개가 있는데 실제 계좌에는 %.8f개뿐입니다. "
+                "부족한 %.8f개는 봇 밖(업비트 앱 등)에서 처분된 것으로 보고 장부에서 뺐습니다. "
+                "얼마에 팔렸는지는 알 수 없어 현재가(%s원) 기준 약 %s원을 자동매매 현금으로 "
+                "적었습니다(추정). 실제와 다르면 자동매매 예산을 조정하세요.",
+                market, ledger_volume, actual, missing, f"{price:,.0f}", f"{credit:,.0f}")
+
+    # ---------- BTC 추세 모드: 판단과 주문 ----------
+
     def _process_btc_trend(self, price_cache: dict) -> None:
         n = self.settings.btc_trend_sma_days
         # 진행 중인 오늘 일봉이 섞여 와도 전략이 스스로 걸러내므로 넉넉히 받는다.
         df = self.exchange.get_ohlcv(BTC_MARKET, interval="day", count=n + 15)
+        # 추세 계산은 한 번만 한다. 화면의 한 줄 요약과 주문 판단이 같은 순간의
+        # 같은 계산에서 나와야 한다.
         status = self.strategy.evaluate(df)
         position = self.ledger.position_state(BTC_MARKET)
         holding = position.has_position
@@ -620,7 +837,7 @@ class TraderApp:
             self._note_skip("판단 보류")
             return
 
-        decision = self.strategy.decide(df, position)
+        decision = self.strategy.decide_from_status(status, position)
         self.trend_status = status.summary()
 
         # 주문/평가에 쓸 현재가. 실패하면 방금 받은 일봉의 마지막 값으로 대신한다.
@@ -632,64 +849,168 @@ class TraderApp:
         price_cache[BTC_MARKET] = price
         self.db.log_price(BTC_MARKET, price)
 
-        if decision.signal == "sell":
+        if self._trade_block:
+            # 실제 계좌를 확인하지 못한 주기에는 주문하지 않는다 (다음 주기에 다시).
+            self._trend_issue = self._trade_block
+        elif decision.signal == "sell":
             if self._execute_sell(BTC_MARKET, price, decision.reason):
                 self._note_skip("매도 실행")
-            self.trend_detail["holding"] = self.ledger.get_position(BTC_MARKET).volume > 0
-            return
+        elif status.above:
+            # 추세가 위다 = 전액 비트코인이어야 한다.
+            if decision.signal == "buy":
+                self._buy_btc_with_all_cash(price, decision.reason)
+            elif holding:
+                # 이미 들고 있는데 현금이 의미 있게 남아 있는 경우(예전 방식에서 일부만
+                # 사 둔 BTC, 방금 정리한 다른 코인 대금, 예산 증액)에는 남은 현금도
+                # 넣어 '전액 보유' 를 맞춘다. 수수료만큼 남는 잔돈으로 주문이 반복되지
+                # 않도록 전체 자산의 2% 이상일 때만 한다.
+                cash = self.ledger.cash_krw
+                total = cash + self.ledger.get_position(BTC_MARKET).volume * price
+                if cash >= MIN_ORDER_KRW and total > 0 and cash >= total * 0.02:
+                    self._buy_btc_with_all_cash(
+                        price, f"BTC 추세 유지 중 남은 현금 추가 매수 - 종가 > {status.n}일 평균 "
+                               f"(종가 {status.close:,.0f}원, {status.n}일 평균 {status.sma:,.0f}원, "
+                               f"{status.candle_date} 일봉 기준)")
 
-        if not status.above:
-            return   # 현금 대기
-
-        # 추세가 위다 = 전액 비트코인이어야 한다.
-        if decision.signal == "buy":
-            self._buy_btc_with_all_cash(price, decision.reason)
-        elif holding:
-            # 이미 들고 있는데 현금이 의미 있게 남아 있는 경우(예전 방식에서 일부만
-            # 사 둔 BTC, 방금 정리한 다른 코인 대금, 예산 증액)에는 남은 현금도
-            # 넣어 '전액 보유' 를 맞춘다. 수수료만큼 남는 잔돈으로 주문이 반복되지
-            # 않도록 전체 자산의 2% 이상일 때만 한다.
-            cash = self.ledger.cash_krw
-            total = cash + self.ledger.get_position(BTC_MARKET).volume * price
-            if cash >= MIN_ORDER_KRW and total > 0 and cash >= total * 0.02:
-                self._buy_btc_with_all_cash(
-                    price, f"BTC 추세 유지 중 남은 현금 추가 매수 - 종가 > {status.n}일 평균 "
-                           f"(종가 {status.close:,.0f}원, {status.n}일 평균 {status.sma:,.0f}원, "
-                           f"{status.candle_date} 일봉 기준)")
-        self.trend_detail["holding"] = self.ledger.get_position(BTC_MARKET).volume > 0
+        # 목표(보유/현금)와 실제 장부 상태가 다르면 화면의 한 줄에 그 사실을 적는다.
+        # '→ 보유' 라고만 보이는데 실제로는 못 산 상태인 것을 사용자가 모르면 안 된다.
+        holding_now = self.ledger.get_position(BTC_MARKET).volume > 0
+        self.trend_detail["holding"] = holding_now
+        if status.above and not holding_now:
+            note = self._trend_issue or "아직 매수하지 못했습니다"
+            self.trend_status = (f"{status.summary()} | 주의: 실제로는 아직 미보유 - {note} "
+                                 "(다음 주기에 다시 시도)")
+        elif not status.above and holding_now:
+            note = self._trend_issue or "아직 매도하지 못했습니다"
+            self.trend_status = (f"{status.summary()} | 주의: 실제로는 아직 보유 중 - {note} "
+                                 "(다음 주기에 다시 시도)")
+        elif self._trade_block:
+            self.trend_status = f"{status.summary()} | 주의: {self._trade_block}"
 
     def _buy_btc_with_all_cash(self, price: float, reason: str) -> bool:
         """자동매매 현금 전부로 비트코인을 산다 (종목당 비중 제한을 쓰지 않는다).
 
         수수료까지 합쳐 현금을 넘지 않도록 주문 금액을 현금 / (1 + 수수료율) 로
         잡고 원 단위로 내린다. 그래서 수수료만큼(약 0.05%)의 잔돈이 현금에 남는다.
-        """
-        from exchange import UPBIT_FEE_RATE
 
+        실거래에서는 '장부 현금' 과 '실제 원화 잔고' 중 작은 쪽을 기준으로 한다.
+        업비트는 시장가 매수 수수료를 주문 금액 위에 따로 떼므로, 실제 원화가
+        (주문 금액 + 수수료)보다 조금이라도 적으면 주문 전체가 거부된다.
+        """
+        live = self.settings.live_trading
         cash = self.ledger.cash_krw
-        krw_amount = float(int(cash / (1 + UPBIT_FEE_RATE)))
+        available = cash
+        if live:
+            if self._trade_block:
+                self._trend_issue = self._trade_block
+                return False
+            balances = self._live_balances()
+            if balances is None:
+                self._trend_issue = "업비트 잔고 조회 실패로 매수 보류"
+                return False
+            real_krw = balances.get("KRW", (0.0, 0.0))[0]
+            if real_krw < cash:
+                self._log_changed(
+                    "krw_short", logging.WARNING,
+                    f"업비트의 주문 가능 원화({real_krw:,.0f}원)가 자동매매 장부 현금"
+                    f"({cash:,.0f}원)보다 적습니다. 실제 잔고만큼만 삽니다 (예산만큼 "
+                    "사려면 업비트에 원화를 입금하세요).")
+                available = real_krw
+            else:
+                self._log_seen.pop("krw_short", None)
+        krw_amount = float(int(available / (1 + UPBIT_FEE_RATE)))
         if krw_amount < MIN_ORDER_KRW:
-            log.info("BTC 매수 신호지만 자동매매 현금이 %.0f원뿐이라 업비트 최소 주문 "
-                     "금액(5,000원)에 못 미쳐 사지 못합니다.", cash)
+            if live and available < cash:
+                msg = (f"BTC 매수 신호지만 업비트의 주문 가능 원화가 {available:,.0f}원뿐이라 "
+                       "최소 주문 금액(5,000원)에 못 미쳐 사지 못합니다.")
+                self._trend_issue = "업비트 원화 잔고가 최소 주문 금액(5,000원) 미만"
+            else:
+                msg = (f"BTC 매수 신호지만 자동매매 현금이 {cash:,.0f}원뿐이라 업비트 최소 주문 "
+                       "금액(5,000원)에 못 미쳐 사지 못합니다.")
+                self._trend_issue = "자동매매 현금이 최소 주문 금액(5,000원) 미만"
+            self._log_changed("buy_skip", logging.INFO, msg)
             self._note_skip("예산 부족")
             return False
-        mode = "live" if self.settings.live_trading else "paper"
+        self._log_seen.pop("buy_skip", None)
         try:
             order = self.exchange.buy_market(BTC_MARKET, krw_amount, price)
+        except OrderError as e:
+            self._log_changed("buy_fail", logging.ERROR, f"{BTC_MARKET} 매수 주문 실패: {e}")
+            self._trend_issue = f"매수 주문 실패 ({e.code or '사유 미상'})"
+            if e.uncertain:
+                self._remember_pending_order(BTC_MARKET, "buy", e, krw_amount, price, reason)
+            return False
         except Exception:
             log.exception("%s 매수 주문 실패", BTC_MARKET)
+            self._trend_issue = "매수 주문 실패"
             return False
+        self._log_seen.pop("buy_fail", None)
+        if live:
+            try:
+                order = self._confirm_live_fill(order)
+            except OrderError as e:
+                log.error("%s", e)
+                self._trend_issue = "매수 주문이 체결되지 않음"
+                return False
+        if not self._book_buy(order, reason):
+            return False
+        self._note_skip("매수 실행")
+        return True
+
+    def _confirm_live_fill(self, order):
+        """실거래 주문의 실제 체결 값(체결 수량, 체결 금액, 수수료)으로 바꾼다.
+
+        확인에 실패해도 주문은 이미 나갔으므로 추정값으로라도 반드시 장부에 적는다.
+        체결 없이 취소된 주문이면 OrderError 가 올라온다.
+        """
         try:
-            self.ledger.record_buy(BTC_MARKET, order.krw_amount, order.volume, order.fee_krw)
+            confirmed = self.exchange.confirm_fill(order)
+        except OrderError:
+            raise
+        except Exception:
+            log.exception("%s 체결 내역 확인 중 오류 - 시세 기준 추정값으로 기록합니다",
+                          order.market)
+            return order
+        if not confirmed.confirmed:
+            log.warning("%s 주문의 실제 체결 값을 확인하지 못해 시세 기준 추정값으로 장부에 "
+                        "적습니다. 다음 주기의 장부 대조에서 실제 잔고와 다시 맞춥니다.",
+                        order.market)
+        return confirmed
+
+    def _book_buy(self, order, reason: str) -> bool:
+        """체결된 매수를 장부와 DB 에 적는다."""
+        mode = "live" if self.settings.live_trading else "paper"
+        cost = order.krw_amount
+        if self.settings.live_trading and cost > self.ledger.cash_krw:
+            # 실거래에서 이미 체결된 주문은 어떤 경우에도 장부에서 빠지면 안 된다.
+            log.warning("%s 매수에 든 금액(%s원)이 자동매매 장부 현금(%s원)보다 많습니다. "
+                        "장부 현금을 0원으로 하고 매수는 그대로 기록합니다.",
+                        order.market, f"{cost:,.0f}", f"{self.ledger.cash_krw:,.0f}")
+            cost = self.ledger.cash_krw
+        try:
+            self.ledger.record_buy(order.market, cost, order.volume, order.fee_krw)
         except LedgerError:
             log.exception("장부 기록 실패 (매수 금액이 자동매매 현금을 넘음) - 확인 필요")
             return False
-        self.db.log_trade(BTC_MARKET, "buy", order.price, order.volume, order.krw_amount,
+        self.db.log_trade(order.market, "buy", order.price, order.volume, cost,
                           order.fee_krw, reason, mode, self.strategy.name)
         self._session_trade_count += 1
-        self._note_skip("매수 실행")
-        log.info("[매수] %s %.0f원 @ %.0f (%s)", BTC_MARKET, order.krw_amount, order.price,
-                 reason)
+        log.info("[매수] %s %.0f원 @ %.0f (%s)", order.market, cost, order.price, reason)
+        return True
+
+    def _book_sell(self, order, reason: str) -> bool:
+        """체결된 매도를 장부와 DB 에 적는다 (BTC 추세 모드의 주문 확인용)."""
+        mode = "live" if self.settings.live_trading else "paper"
+        volume = min(order.volume, self.ledger.get_position(order.market).volume)
+        if volume <= 0:
+            log.error("%s 매도가 체결됐지만 장부에 해당 수량이 없습니다 - 확인 필요", order.market)
+            return False
+        realized = self.ledger.record_sell(order.market, volume, order.krw_amount, order.fee_krw)
+        self.db.log_trade(order.market, "sell", order.price, volume, order.krw_amount,
+                          order.fee_krw, reason, mode, self.strategy.name, realized)
+        self._session_trade_count += 1
+        log.info("[매도] %s %.0f원 @ %.0f 실현손익 %.0f원 (%s)", order.market,
+                 order.krw_amount, order.price, realized, reason)
         return True
 
     def _log_skip_summary(self) -> None:
@@ -780,19 +1101,73 @@ class TraderApp:
     def _execute_sell(self, market: str, price: float, reason: str) -> bool:
         """매도를 실행한다. 메인 판단 루프와 빠른 위험 점검(아래 _fast_risk_check)
         양쪽에서 공유하는 하나의 경로다 - 매도 로직이 두 곳에 따로 있으면
-        한쪽만 고치는 실수가 생기기 쉽다."""
-        mode = "live" if self.settings.live_trading else "paper"
+        한쪽만 고치는 실수가 생기기 쉽다.
+
+        True = 장부의 포지션이 정리됐다(팔았거나, 팔 수 없는 자투리를 장부에서 뺐다).
+        """
+        live = self.settings.live_trading
+        btc_live = live and self.btc_trend_mode
+        mode = "live" if live else "paper"
         actual_volume = None
-        if self.settings.live_trading:
+        if btc_live:
+            if self._trade_block:
+                self._trend_issue = self._trade_block
+                return False
+            # 조회 실패(None)를 잔고 0 으로 착각하지 않는다 - 실패면 다음 주기에 다시.
+            balances = self._live_balances()
+            if balances is None:
+                self._trend_issue = "업비트 잔고 조회 실패로 매도 보류"
+                return False
+            actual_volume = balances.get(market.split("-")[1], (0.0, 0.0))[0]
+        elif live:
             actual_volume = self._get_actual_balance_volume(market)
+        ledger_volume = self.ledger.get_position(market).volume
         volume = self.ledger.sellable_volume(market, actual_volume)
         if volume <= 0:
+            if btc_live and ledger_volume > 0:
+                # 장부 대조를 거쳤는데도 팔 수 있는 수량이 없다 = 미체결 주문에 묶여 있다.
+                self._log_changed(
+                    f"locked:{market}", logging.WARNING,
+                    f"{market}: 장부에는 {ledger_volume:.8f}개가 있지만 지금 팔 수 있는 수량이 "
+                    "없습니다 (업비트의 미체결 주문에 묶여 있는지 확인하세요).")
+                self._trend_issue = "팔 수 있는 수량 없음 (미체결 주문 확인 필요)"
+            return False
+        if live and volume * price < MIN_ORDER_KRW:
+            # 업비트는 5,000원 미만 주문을 받지 않는다. 보내 봐야 거부될 뿐이다.
+            if ledger_volume * price < MIN_ORDER_KRW:
+                return self._write_off_dust(market, price)
+            self._log_changed(
+                f"dust:{market}", logging.WARNING,
+                f"{market}: 지금 팔 수 있는 수량({volume:.8f}개, 약 {volume * price:,.0f}원)이 "
+                "업비트 최소 주문 금액(5,000원) 미만이라 매도 주문을 내지 않습니다.")
+            if btc_live:
+                self._trend_issue = "팔 수 있는 수량이 최소 주문 금액(5,000원) 미만"
             return False
         try:
             order = self.exchange.sell_market(market, volume, price)
+        except OrderError as e:
+            # 업비트가 받지 않은 주문은 장부에 적지 않는다 (다음 주기에 다시 시도).
+            self._log_changed(f"sell_fail:{market}", logging.ERROR,
+                              f"{market} 매도 주문 실패: {e}")
+            if btc_live:
+                self._trend_issue = f"매도 주문 실패 ({e.code or '사유 미상'})"
+                if e.uncertain:
+                    self._remember_pending_order(market, "sell", e, volume, price, reason)
+            return False
         except Exception:
             log.exception("%s 매도 주문 실패", market)
             return False
+        self._log_seen.pop(f"sell_fail:{market}", None)
+        if btc_live:
+            try:
+                order = self._confirm_live_fill(order)
+            except OrderError as e:
+                log.error("%s", e)
+                self._trend_issue = "매도 주문이 체결되지 않음"
+                return False
+            # 실제 체결 수량이 장부 수량을 넘을 수는 없다 (넘으면 장부 기록이 막힌다).
+            if order.volume > ledger_volume:
+                order.volume = ledger_volume
         try:
             realized = self.ledger.record_sell(
                 market, order.volume, order.krw_amount, order.fee_krw
@@ -805,6 +1180,24 @@ class TraderApp:
         self._session_trade_count += 1
         log.info("[매도] %s %.0f원 @ %.0f 실현손익 %.0f원 (%s)", market, order.krw_amount,
                   order.price, realized, reason)
+        return True
+
+    def _write_off_dust(self, market: str, price: float) -> bool:
+        """업비트에서 팔 수 없는 자투리(5,000원 미만) 포지션을 장부에서 뺀다.
+
+        코인은 계좌에 그대로 남는다(봇은 더 이상 자기 것으로 세지 않는다). 주문을
+        보내지 않으므로 현금은 늘지 않고, 들어간 원가만큼 실현손실로 잡힌다.
+        이렇게 하지 않으면 이 포지션 때문에 '보유 중' 상태가 영영 풀리지 않는다.
+        """
+        volume = self.ledger.get_position(market).volume
+        if volume <= 0:
+            return False
+        realized = self.ledger.record_sell(market, volume, 0.0, 0.0)
+        self.db.log_trade(market, "sell", price, volume, 0.0, 0.0, DUST_WRITE_OFF_REASON,
+                          "live", self.strategy.name, realized)
+        log.warning("%s: 보유 %.8f개(약 %s원)는 업비트 최소 주문 금액(5,000원) 미만이라 팔 수 "
+                    "없어 자동매매 장부에서 뺐습니다. 코인은 계좌에 그대로 남아 있습니다.",
+                    market, volume, f"{volume * price:,.0f}")
         return True
 
     def _note_skip(self, reason: str) -> None:

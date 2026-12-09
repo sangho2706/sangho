@@ -35,12 +35,55 @@ import config
 import env_store
 import report_tab
 from db import Database
-from runner import TraderApp, SettingsError
+from runner import TraderApp, SettingsError, ledger_state_path
 
 # exe(PyInstaller)로 빌드해도 기준 폴더가 임시폴더로 튀지 않도록 공용 모듈에서 가져온다.
 from app_paths import BASE_DIR
 
 BOOL_TRUE = ("1", "true", "yes", "y", "on")
+
+# 매매 방식(STRATEGY_MODE) 의 (저장값, 화면 표시). 설정 창과 자산 현황이 같이 쓴다.
+STRATEGY_MODE_OPTIONS: list[tuple[str, str]] = [
+    ("btc_trend", "비트코인 추세 모드 (권장)"),
+    ("rsi_ma", "기존 RSI+이동평균 모드 (검증에서 손실)"),
+]
+# 기존 방식에서만 쓰이는 설정 구역 제목에 붙이는 꼬리표
+LEGACY_ONLY_TAG = "  ※ 기존 RSI+이동평균 모드 전용"
+
+# 정직한 설명: 이 모드는 수익 전략이 아니라 손실을 줄이는 규칙이다.
+BTC_TREND_EXPLAIN = (
+    "비트코인 추세 모드는 '돈을 버는 전략' 이 아니라, 비트코인을 들고 갈 때\n"
+    "큰 하락을 덜 맞기 위한 '손실 줄이기 규칙' 입니다.\n"
+    "  · 하루 한 번(오전 9시 일봉 마감 뒤) 비트코인의 완성된 일봉만 봅니다.\n"
+    "  · 어제 종가 > 최근 N일 평균 → 예산 전부로 비트코인 보유\n"
+    "  · 그렇지 않으면 → 전부 팔고 현금 대기.  매매는 한 달에 1~2번 정도.\n"
+    "실제 업비트 데이터 검증 결과:\n"
+    "  · 비트코인이 -60% 빠진 기간에 약 -4%\n"
+    "  · 2018년 -28% (그냥 보유 -78%),  2022년 -44% (그냥 보유 -63%)\n"
+    "  · 오르는 장에서는 상승분의 대부분을 따라갔습니다.\n"
+    "한계: 하락장·횡보장에서는 현금으로 그냥 두는 것보다 못했고, 이 규칙\n"
+    "자체의 최대 낙폭도 약 45~50% 였습니다. 수익을 보장하지 않습니다."
+)
+BTC_TREND_IGNORED_NOTE = (
+    "※ 비트코인 추세 모드에서는 아래 설정이 전부 무시됩니다 (값이 무엇이든\n"
+    "   매매에 영향 없음): 종목당 최대 비중, 일일 손실 한도, 종목 선정,\n"
+    "   RSI·눌림목·상승장 대응, 손절과 익절(빠른 확인 포함), 급등 패턴 학습.\n"
+    "   쓰이는 설정: API 키, 실거래 여부, 배정 예산, 매매 판단 주기, 리포트 주기.\n"
+    "※ 이 모드로 실행하면 봇이 예전 방식으로 사 둔 다른 코인은 첫 판단 주기에\n"
+    "   전부 매도해 정리합니다 (직접 사서 들고 있는 코인은 건드리지 않습니다)."
+)
+RSI_MA_NOTE = (
+    "※ 기존 RSI+이동평균 모드는 실제 업비트 데이터 검증에서 현금으로 그냥\n"
+    "   두는 것보다 손실이었습니다. 예전 동작이 꼭 필요한 경우에만 쓰세요.\n"
+    "   이 모드에서는 아래 '평균 기간' 은 쓰이지 않고, 종목 선정·RSI·손절·\n"
+    "   패턴 학습 설정이 전부 적용됩니다."
+)
+
+
+def strategy_mode_label(mode: str) -> str:
+    """저장값(btc_trend/rsi_ma)을 화면에 보여줄 이름으로 바꾼다."""
+    return dict(STRATEGY_MODE_OPTIONS).get((mode or "").strip().lower(),
+                                           f"알 수 없는 값: {mode}")
 
 
 def _is_true(s: str) -> bool:
@@ -150,12 +193,39 @@ class SettingsDialog(tk.Toplevel):
             warn="⚠️ 체크하면 실제 돈으로 주문이 나갑니다. 충분히 모의매매로 검증한 뒤에 켜세요.",
         )
 
-        section("3. 자동매매 예산 (수동 자산과 분리됨)")
+        section("3. 매매 방식 (가장 중요한 설정)")
+        mode_var = choice_field(
+            "STRATEGY_MODE", "매매 방식", "btc_trend", STRATEGY_MODE_OPTIONS)
+        text_field("BTC_TREND_SMA_DAYS",
+                   "추세 평균 기간 N (일, 20~200)", "50", width=10)
+        ttk.Label(
+            scroll_frame, foreground="#555", wraplength=600, justify="left",
+            text=BTC_TREND_EXPLAIN + "\n(N 은 검증에 쓴 50 을 권장합니다.)",
+        ).pack(anchor="w", pady=(2, 4))
+        self.mode_note_var = tk.StringVar()
+        ttk.Label(
+            scroll_frame, textvariable=self.mode_note_var, foreground="#b00020",
+            wraplength=600, justify="left",
+        ).pack(anchor="w", pady=(0, 6))
+
+        def refresh_mode_note(*_):
+            mode = self._choice_maps["STRATEGY_MODE"].get(mode_var.get(), "")
+            self.mode_note_var.set(
+                BTC_TREND_IGNORED_NOTE if mode == "btc_trend" else RSI_MA_NOTE)
+        mode_var.trace_add("write", refresh_mode_note)
+        refresh_mode_note()
+
+        section("4. 자동매매 예산 (수동 자산과 분리됨)")
         text_field("AUTO_TRADING_BUDGET_KRW", "배정 예산 (원)", "500000")
+        ttk.Label(
+            scroll_frame, foreground="#555", wraplength=600, justify="left",
+            text="아래 두 값은 기존 RSI+이동평균 모드 전용입니다. 비트코인 추세 모드는\n"
+                 "배정 예산 전부로 비트코인을 사고, 일일 손실 한도를 쓰지 않습니다.",
+        ).pack(anchor="w", pady=(2, 2))
         text_field("MAX_POSITION_RATIO", "종목당 최대 비중 (0~1)", "0.3", width=10)
         text_field("DAILY_LOSS_LIMIT_RATIO", "일일 손실 한도 (0~1)", "0.05", width=10)
 
-        section("4. 종목 선정")
+        section("5. 종목 선정" + LEGACY_ONLY_TAG)
         self.auto_select_var = bool_field(
             "AUTO_SELECT_MARKETS", "종목 자동 추천 사용 (끄면 아래 직접 지정 목록 사용)", "true"
         )
@@ -219,7 +289,7 @@ class SettingsDialog(tk.Toplevel):
                  "반등이 아니라고 보고 매수하지 않습니다.",
         ).pack(anchor="w", pady=(2, 6))
 
-        section("5. 손절과 익절 (손실이 커지는 것을 막는 설정)")
+        section("6. 손절과 익절" + LEGACY_ONLY_TAG)
         text_field("RISK_CHECK_INTERVAL_SEC",
                    "손절/트레일링 빠른 확인 주기 (초, 0=끔)", "20", width=10)
         ttk.Label(
@@ -248,7 +318,7 @@ class SettingsDialog(tk.Toplevel):
                  "  ※ 손절선을 0 으로 두면 손절을 아예 안 합니다. 매우 위험합니다.",
         ).pack(anchor="w", pady=(2, 6))
 
-        section("6. 급등 패턴 학습 (오르기 전에 미리 사기)")
+        section("7. 급등 패턴 학습" + LEGACY_ONLY_TAG)
         ttk.Label(
             scroll_frame, foreground="#555", wraplength=560, justify="left",
             text="과거에 크게 올랐던 종목들이 '오르기 직전' 에 어떤 모습이었는지\n"
@@ -273,8 +343,13 @@ class SettingsDialog(tk.Toplevel):
                  "  (리포트 > 패턴 학습 탭에서 상태를 볼 수 있습니다)",
         ).pack(anchor="w", pady=(2, 6))
 
-        section("7. 매매 판단 및 리포트 주기")
+        section("8. 매매 판단 및 리포트 주기")
         text_field("TRADE_LOOP_INTERVAL_MIN", "매매 판단 주기 (분)", "5", width=10)
+        ttk.Label(
+            scroll_frame, foreground="#555", wraplength=600, justify="left",
+            text="비트코인 추세 모드에서는 이 주기마다 새 일봉이 마감됐는지만 확인합니다.\n"
+                 "같은 일봉으로는 주문이 한 번만 나가므로 값을 줄여도 매매가 늘지 않습니다.",
+        ).pack(anchor="w", pady=(2, 4))
         text_field("REPORT_INTERVAL_HOURS", "리포트 생성 주기 (시간, 24=하루 한 번)", "24", width=10)
         text_field("REPORT_HOUR_KST", "매일 리포트 생성 시각 (0-23)", "9", width=10)
 
@@ -294,9 +369,30 @@ class SettingsDialog(tk.Toplevel):
                     # 선택형은 화면에 보이는 글자를 저장값으로 되돌린다
                     values[key] = self._choice_maps.get(key, {}).get(raw, raw)
 
+            mode = values["STRATEGY_MODE"]
+            if mode not in config.STRATEGY_MODES:
+                raise ValueError("매매 방식을 목록에서 골라 주세요.")
+            n_lo, n_hi = config.BTC_TREND_SMA_DAYS_MIN, config.BTC_TREND_SMA_DAYS_MAX
+            try:
+                sma_days = int(values["BTC_TREND_SMA_DAYS"])
+            except ValueError:
+                raise ValueError(
+                    f"추세 평균 기간 N 은 {n_lo}~{n_hi} 사이의 정수여야 합니다 (50 권장)."
+                ) from None
+            if not (n_lo <= sma_days <= n_hi):
+                raise ValueError(
+                    f"추세 평균 기간 N 은 {n_lo}~{n_hi} 사이여야 합니다 (50 권장)."
+                )
+            values["BTC_TREND_SMA_DAYS"] = str(sma_days)
+
             budget = float(values["AUTO_TRADING_BUDGET_KRW"])
             if budget <= 0:
                 raise ValueError("자동매매 예산은 0보다 커야 합니다.")
+            if mode == "btc_trend" and budget < 5000:
+                raise ValueError(
+                    "비트코인 추세 모드는 예산 전부로 한 번에 주문합니다. "
+                    "업비트 최소 주문 금액(5,000원) 이상으로 넣으세요."
+                )
             max_pos = float(values["MAX_POSITION_RATIO"])
             if not (0 < max_pos <= 1):
                 raise ValueError("종목당 최대 비중은 0~1 사이여야 합니다.")
@@ -381,7 +477,11 @@ class SettingsDialog(tk.Toplevel):
                 "실제 주문(LIVE_TRADING)을 켜시려는 게 맞나요?\n\n"
                 "이 설정을 켜면 실제 돈으로 매수/매도가 실행됩니다.\n"
                 "충분히 모의매매로 검증한 뒤에 켜는 것을 권장합니다.\n\n"
-                "정말 실거래를 켜시겠습니까?",
+                + ("비트코인 추세 모드: 배정 예산 전부로 비트코인을 사고팔며,\n"
+                   "봇이 예전 방식으로 사 둔 다른 코인은 전부 매도해 정리합니다.\n"
+                   "손실을 줄이는 규칙이며 수익을 보장하지 않습니다.\n\n"
+                   if values.get("STRATEGY_MODE") == "btc_trend" else "")
+                + "정말 실거래를 켜시겠습니까?",
                 icon="warning",
             )
             if not ok:
@@ -461,6 +561,9 @@ class App(tk.Tk):
             "total": tk.StringVar(value="-"),
             "pnl": tk.StringVar(value="-"),
             "cash": tk.StringVar(value="-"),
+            "mode": tk.StringVar(
+                value=strategy_mode_label(self._settings_snapshot.strategy_mode)),
+            "trend": tk.StringVar(value="-"),
             "watchlist": tk.StringVar(value="-"),
             "holdings": tk.StringVar(value="-"),
             "uptime": tk.StringVar(value="-"),
@@ -480,6 +583,8 @@ class App(tk.Tk):
             ("현재 평가액", "total"),
             ("누적 손익", "pnl"),
             ("남은 현금", "cash"),
+            ("매매 방식", "mode"),
+            ("추세 판단", "trend"),
             ("감시 종목", "watchlist"),
             ("보유 포지션", "holdings"),
             ("구동 시간", "uptime"),
@@ -601,11 +706,39 @@ class App(tk.Tk):
             ok = messagebox.askyesno(
                 "실거래 확인",
                 "지금 실거래(LIVE_TRADING) 설정으로 시작합니다.\n"
-                "실제 돈으로 매수/매도가 실행됩니다. 계속할까요?",
+                + (f"매매 방식: {strategy_mode_label(settings.strategy_mode)}\n"
+                   "배정 예산 전부로 비트코인을 사고팔며, 봇이 예전 방식으로 사 둔\n"
+                   "다른 코인은 첫 판단 주기에 전부 매도해 정리합니다.\n"
+                   "손실을 줄이는 규칙이며 수익을 보장하지 않습니다.\n\n"
+                   if settings.strategy_mode == "btc_trend" else
+                   f"매매 방식: {strategy_mode_label(settings.strategy_mode)}\n\n")
+                + "실제 돈으로 매수/매도가 실행됩니다. 계속할까요?",
                 icon="warning",
             )
             if not ok:
                 return
+
+            # 실거래인데 자동매매 장부 파일이 없다 = 이 폴더에서 처음 시작한다.
+            # 새로 빌드한 exe 폴더에는 예전 폴더의 data 가 따라오지 않으므로, 예전에
+            # 봇이 사 둔 코인이 있으면 그것을 모른 채 예산만큼 또 사게 된다. 그래서
+            # 장부 없이 시작해도 되는지 한 번 더 확인한다.
+            ledger_file = ledger_state_path(settings)
+            ledger_backup = ledger_file.with_name(ledger_file.name + ".bak")
+            if not ledger_file.exists() and not ledger_backup.exists():
+                ok = messagebox.askyesno(
+                    "자동매매 장부 없음",
+                    "이 폴더에는 자동매매 장부 파일이 없습니다.\n"
+                    f"({ledger_file})\n\n"
+                    "'예' 를 누르면 새 장부(예산 전액 현금, 보유 코인 없음)로 시작합니다.\n\n"
+                    "예전에 다른 폴더에서 이 프로그램으로 실거래를 한 적이 있다면\n"
+                    "'아니오' 를 누르세요. 그때 봇이 산 코인을 새 장부는 모르기 때문에\n"
+                    "예산만큼 다시 사게 됩니다. 예전 폴더의 data 폴더를 이 프로그램\n"
+                    "옆으로 복사한 뒤 다시 시작하면 이어서 동작합니다.\n\n"
+                    "이 프로그램으로 실거래를 처음 하는 것이 맞습니까?",
+                    icon="warning",
+                )
+                if not ok:
+                    return
 
         try:
             self.trader = TraderApp(settings, on_tick=self._on_tick)
@@ -623,14 +756,24 @@ class App(tk.Tk):
         self.stop_btn.config(state="normal")
         mode = "실거래" if settings.live_trading else "모의매매"
         self.status_var.set(f"실행 중 ({mode})")
+        self.snapshot_vars["mode"].set(strategy_mode_label(settings.strategy_mode))
+        self.snapshot_vars["trend"].set(
+            "(첫 판단을 기다리는 중)" if settings.strategy_mode == "btc_trend"
+            else "해당 없음 (비트코인 추세 모드에서만 표시)")
 
     def _run_thread(self, trader: TraderApp, stop_event: threading.Event) -> None:
         try:
             # 상승 패턴 표본이 목표치보다 적으면 과거 데이터로 채우고 학습한다.
             # 네트워크를 쓰므로 반드시 이 작업 스레드에서 실행한다 (화면이 멈추지 않게).
+            # (비트코인 추세 모드에서는 패턴 학습을 쓰지 않으므로 건너뛴다)
             log = logging.getLogger("app")
-            log.info("상승 패턴 학습 준비를 시작합니다...")
-            trader.prepare_patterns(progress=lambda m: log.info("%s", m))
+            if getattr(trader, "btc_trend_mode", False):
+                log.info("비트코인 추세 모드로 시작합니다. 완성된 일봉 기준으로 "
+                         "하루 한 번만 판단이 바뀝니다 (손실을 줄이는 규칙이며 "
+                         "수익을 보장하지 않습니다).")
+            else:
+                log.info("상승 패턴 학습 준비를 시작합니다...")
+                trader.prepare_patterns(progress=lambda m: log.info("%s", m))
             if stop_event.is_set():
                 return
             trader.run_forever(stop_event=stop_event)
@@ -660,6 +803,16 @@ class App(tk.Tk):
         v["pnl"].set(f"{snap['pnl_krw']:,.0f}원 ({snap['pnl_pct']:+.2f}%)")
         v["cash"].set(f"{snap['cash_krw']:,.0f}원")
         v["watchlist"].set(", ".join(snap.get("watchlist", [])) or "-")
+        mode = snap.get("strategy_mode", "")
+        if mode:
+            v["mode"].set(strategy_mode_label(mode))
+        if mode == "btc_trend":
+            # 추세 한 줄(종가/평균/보유 여부/사용한 일봉 날짜). 예전 버전의
+            # runner 와 섞여도 보이도록 skip_summary 도 함께 본다.
+            v["trend"].set(snap.get("trend_status") or snap.get("skip_summary")
+                           or "(첫 판단을 기다리는 중)")
+        else:
+            v["trend"].set("해당 없음 (비트코인 추세 모드에서만 표시)")
         holdings = snap.get("holdings", {})
         v["holdings"].set(
             ", ".join(f"{m} {vol:.6f}" for m, vol in holdings.items()) or "(없음)"
@@ -731,13 +884,20 @@ class App(tk.Tk):
                 messagebox.showerror("오류", "비밀번호가 올바르지 않습니다.")
                 return
 
-        SettingsDialog(self)
+        # 창이 닫힐 때까지 기다린 뒤에 다시 읽어야 방금 저장한 값이 반영된다
+        # (기다리지 않으면 저장하기 전의 값을 읽게 된다).
+        self.wait_window(SettingsDialog(self))
         # 설정 창에서 API 키 등을 바꿨을 수 있으므로 즉시 다시 읽는다.
         # (이걸 빠뜨려서, 키를 새로 넣어도 프로그램을 껐다 켜기 전까지
         #  계좌가 계속 "API 키를 넣으세요" 로 표시되는 문제가 있었다.)
         try:
             config.reload_env()
             self._settings_snapshot = config.load_settings()
+            if self.trader is None or not (self.thread and self.thread.is_alive()):
+                # 봇이 돌고 있지 않을 때만 화면의 매매 방식을 새 설정으로 바꾼다
+                # (도는 중에는 다시 시작하기 전까지 예전 방식으로 돌고 있다).
+                self.snapshot_vars["mode"].set(
+                    strategy_mode_label(self._settings_snapshot.strategy_mode))
         except Exception:
             logging.getLogger("app").exception("설정을 다시 읽지 못했습니다.")
         self._account_ok = False
@@ -746,6 +906,27 @@ class App(tk.Tk):
     # ---------- 백테스트 ----------
 
     def _on_backtest(self) -> None:
+        config.reload_env()
+        if config.load_settings().strategy_mode == "btc_trend":
+            # 내장 백테스트는 15분봉 RSI+이동평균(기존 방식)만 계산한다.
+            # 일봉 추세 규칙을 여기에 넣으면 엉뚱한 숫자가 나오므로 막는다.
+            msg = (
+                "내장 백테스트는 '기존 RSI+이동평균 모드' 만 계산합니다.\n"
+                "지금 선택된 '비트코인 추세 모드' 는 이 버튼으로 계산할 수 없습니다.\n\n"
+                "비트코인 추세 모드는 실제 업비트 일봉 데이터로 따로 검증했습니다:\n"
+                "  · 비트코인이 -60% 빠진 기간에 약 -4%\n"
+                "  · 2018년 -28% (그냥 보유 -78%)\n"
+                "  · 2022년 -44% (그냥 보유 -63%)\n"
+                "  · 오르는 장에서는 상승분의 대부분을 따라감\n"
+                "한계: 하락장·횡보장에서는 현금으로 두는 것보다 못했고,\n"
+                "최대 낙폭은 약 45~50% 였습니다. 수익을 보장하지 않습니다.\n\n"
+                "기존 방식을 백테스트하려면 설정에서 매매 방식을\n"
+                "'기존 RSI+이동평균 모드' 로 바꾼 뒤 다시 누르세요."
+            )
+            self._log_direct("[백테스트] 비트코인 추세 모드는 내장 백테스트 대상이 "
+                             "아닙니다 (기존 RSI+이동평균 모드만 지원).")
+            messagebox.showinfo("백테스트", msg)
+            return
         market = simpledialog.askstring(
             "백테스트", "백테스트할 마켓 코드 (예: KRW-BTC)", initialvalue="KRW-BTC", parent=self
         )

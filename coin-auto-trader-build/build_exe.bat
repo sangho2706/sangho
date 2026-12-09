@@ -98,6 +98,10 @@ echo  결과물 : %CD%\dist\coin-auto-trader.exe
 echo.
 echo  dist 폴더를 통째로 원하는 곳에 옮겨서 exe 를 더블클릭하세요.
 echo  API 키는 exe 와 같은 폴더의 .env 파일에서 읽습니다.
+echo.
+echo  [주의] 이미 실거래 중이라면 새 exe 파일만 지금 쓰는 폴더에 덮어쓰세요.
+echo         새 dist 폴더에는 자동매매 장부 data 폴더가 없습니다.
+echo         장부 없이 실거래를 시작하면 이미 산 코인을 모르고 다시 삽니다.
 echo ==============================================================
 explorer "%CD%\dist"
 goto :done

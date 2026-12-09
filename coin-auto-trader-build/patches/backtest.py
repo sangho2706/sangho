@@ -28,7 +28,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, budget_krw: float,
     한 번에 한 종목만 백테스트한다 (여러 종목 조합/리밸런싱은 이후 단계 과제).
     """
     with tempfile.TemporaryDirectory() as tmp:
-        ledger = AutoLedger(Path(tmp) / "state.json", budget_krw)
+        # 임시 장부라 백업/디스크 동기화가 필요 없다 (봉마다 저장하므로 켜 두면 느려진다).
+        ledger = AutoLedger(Path(tmp) / "state.json", budget_krw, durable=False)
         market = "BACKTEST"
         trades = []
         equity_curve = []

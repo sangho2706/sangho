@@ -332,10 +332,20 @@ class BtcTrendStrategy(Strategy):
 
     진행 중인 일봉을 걸러내는 방법
     -----------------------------
-    호출하는 쪽이 미리 잘라 줬다고 가정하지 않는다. 각 일봉의 '시작 시각(UTC)' 을
-    구해 시작 + 24시간이 지금(UTC) 이전인 것만 완성된 일봉으로 본다. 그래서 오전
-    9시 직전(오늘 일봉이 아직 진행 중)과 직후(방금 마감된 일봉이 마지막 줄이거나,
-    새 일봉이 막 생긴 상태) 모두 올바르게 동작한다.
+    호출하는 쪽이 미리 잘라 줬다고 가정하지 않는다. 아래 두 조건을 '모두' 만족하는
+    일봉만 완성된 것으로 본다.
+
+      1) 시계 기준: 일봉의 시작 시각(UTC) + 24시간이 지금(UTC) 이전일 것
+      2) 서버 기준: 응답 안에 그 일봉보다 '뒤의' 일봉이 하나 더 있을 것
+         (= 응답의 맨 마지막 줄은 언제나 진행 중인 일봉으로 본다)
+
+    2)를 두는 이유는 PC 시계를 그대로 믿지 않기 위해서다. PC 시계가 빠르면 시계
+    기준으로는 아직 만들어지는 중인 오늘 일봉이 '마감된' 것처럼 보인다. 업비트는
+    하루가 바뀌면 곧바로 새 일봉을 만들기 시작하므로, 어떤 일봉이 정말 마감됐다면
+    그 뒤에 새 일봉이 보여야 한다. 그래서 오전 9시 직전(오늘 일봉 진행 중)에는
+    어제 일봉으로, 직후(새 일봉이 생긴 뒤)에는 방금 마감된 일봉으로 판단한다.
+    마감 직후 1~2초 동안 새 일봉이 아직 안 보이면 그 주기는 판단을 미루고
+    다음 주기에 한다 (시계가 느리거나 빠르면 판단이 늦어질 뿐 틀리지는 않는다).
 
     pyupbit 의 일봉 인덱스는 시간대 정보가 없는 한국시간(예: 2026-12-09 09:00:00)
     이다. 시간대 없는 인덱스는 한국시간으로 보고 9시간을 빼 UTC 로 바꾼다. 단,
@@ -370,18 +380,30 @@ class BtcTrendStrategy(Strategy):
         # 00:00 = 이미 UTC 날짜 표기, 그 밖(보통 09:00) = 한국시간 표기
         return pd.DatetimeIndex(np.where(at_midnight, idx, idx - pd.Timedelta(hours=9)))
 
-    def completed_closes(self, df: Optional[pd.DataFrame],
-                         now: Optional[datetime] = None) -> pd.Series:
-        """완성된 일봉의 종가만 (UTC 날짜 순). 진행 중인 일봉은 여기서 빠진다."""
+    def _all_closes(self, df: Optional[pd.DataFrame]) -> pd.Series:
+        """받은 일봉 전부의 종가 (UTC 시작 시각 순, 중복 제거). 진행 중인 것 포함."""
         if df is None or len(df) == 0 or "close" not in df:
             return pd.Series(dtype=float)
-        now_naive = self._now_utc(now).replace(tzinfo=None)
         starts = self._candle_starts_utc(df.index)
         closes = pd.Series(df["close"].to_numpy(dtype=float), index=starts)
         closes = closes[~closes.isna()]
-        done = closes[closes.index + pd.Timedelta(days=1) <= pd.Timestamp(now_naive)]
-        done = done[~done.index.duplicated(keep="last")].sort_index()
-        return done
+        return closes[~closes.index.duplicated(keep="last")].sort_index()
+
+    def completed_closes(self, df: Optional[pd.DataFrame],
+                         now: Optional[datetime] = None) -> pd.Series:
+        """완성된 일봉의 종가만 (UTC 날짜 순). 진행 중인 일봉은 여기서 빠진다.
+
+        시계 기준(시작 + 24시간 <= 지금)과 서버 기준(뒤에 더 새로운 일봉이 있음)을
+        모두 만족해야 완성으로 본다. 응답의 맨 마지막 일봉은 언제나 제외된다.
+        """
+        closes = self._all_closes(df)
+        if len(closes) == 0:
+            return closes
+        now_naive = self._now_utc(now).replace(tzinfo=None)
+        newest = closes.index[-1]
+        by_clock = closes.index + pd.Timedelta(days=1) <= pd.Timestamp(now_naive)
+        by_server = closes.index < newest
+        return closes[by_clock & by_server]
 
     # ---------- 판단 ----------
 
@@ -389,7 +411,11 @@ class BtcTrendStrategy(Strategy):
                  now: Optional[datetime] = None) -> TrendStatus:
         n = self.sma_days
         now_utc = self._now_utc(now)
+        received = self._all_closes(df)
         closes = self.completed_closes(df, now_utc)
+        if len(received) == 0:
+            return TrendStatus(above=None, n=n, completed=0,
+                               reason="BTC 일봉 데이터를 받지 못했습니다")
         if len(closes) < n:
             return TrendStatus(
                 above=None, n=n, completed=len(closes),
@@ -402,6 +428,15 @@ class BtcTrendStrategy(Strategy):
         # 않는다. 하루 전 일봉으로 사고팔았다가 몇 분 뒤 최신 일봉이 들어와
         # 되돌리는 일을 막기 위해서다.
         expected = (now_utc - timedelta(days=1)).date()
+        if candle_date != expected and received.index[-1].date() == expected:
+            # 시계로는 방금 마감된 일봉이 응답의 마지막 줄인데, 그 뒤의 새 일봉이
+            # 아직 안 보인다. 마감 직후 잠깐이거나 PC 시계가 빠른 경우다. 어느
+            # 쪽이든 진행 중인 일봉일 수 있으므로 쓰지 않고 다음 주기에 다시 본다.
+            return TrendStatus(
+                above=None, n=n, completed=len(closes), candle_date=candle_date,
+                reason=(f"{expected} 일봉 뒤의 새 일봉이 아직 보이지 않아 마감을 확인하는 "
+                        "중입니다 (다음 주기에 다시 확인. 계속되면 PC 시계가 빠른지 확인하세요)"),
+            )
         if candle_date != expected:
             return TrendStatus(
                 above=None, n=n, completed=len(closes), candle_date=candle_date,
@@ -417,7 +452,15 @@ class BtcTrendStrategy(Strategy):
     def decide(self, df: pd.DataFrame,
                position: Optional[PositionState] = None,
                now: Optional[datetime] = None) -> Decision:
-        st = self.evaluate(df, now)
+        return self.decide_from_status(self.evaluate(df, now), position)
+
+    def decide_from_status(self, st: TrendStatus,
+                           position: Optional[PositionState] = None) -> Decision:
+        """이미 계산한 추세 상태로 매매 판단을 낸다.
+
+        실행기는 evaluate 를 한 번만 부르고 그 결과를 여기에 넘긴다. 화면에 보이는
+        한 줄 요약과 실제 주문이 반드시 같은 순간의 같은 계산에서 나오게 하기 위함이다.
+        """
         if st.above is None:
             return Decision("hold", st.reason)
 

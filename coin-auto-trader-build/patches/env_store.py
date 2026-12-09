@@ -19,6 +19,13 @@ FIELDS: list[tuple[str, str, str]] = [
     ("UPBIT_SECRET_KEY", "", "업비트 Open API Secret Key"),
     ("LIVE_TRADING", "false", "true=실제 주문, false=모의매매(기본, 안전)"),
     ("AUTO_TRADING_BUDGET_KRW", "500000", "자동매매에 배정할 예산(원). 이 금액과 이 돈으로 산 코인만 봇이 관리"),
+    ("STRATEGY_MODE", "btc_trend",
+     "매매 방식. btc_trend=비트코인 추세 모드(권장, 손실을 줄이는 규칙이며 수익 보장 아님), "
+     "rsi_ma=기존 RSI+이동평균 방식(실데이터 검증에서 손실)"),
+    ("BTC_TREND_SMA_DAYS", "50",
+     "비트코인 추세 모드의 평균 기간(일). 20~200, 검증한 기본값 50. "
+     "완성된 일봉 종가가 이 기간 평균보다 높으면 BTC 보유, 아니면 전액 현금"),
+    # ── 아래 종목 선정/RSI/눌림목/손절/패턴 설정은 STRATEGY_MODE=rsi_ma 일 때만 쓰인다 ──
     ("AUTO_SELECT_MARKETS", "true", "true=봇이 종목을 알아서 선정, false=TARGET_MARKETS 직접 지정"),
     ("TOP_N_MARKETS", "5", "자동 선정 시 동시에 감시할 후보 코인 개수"),
     ("MIN_24H_VOLUME_KRW", "3000000000", "자동 선정 시 최소 24시간 거래대금 필터(원)"),

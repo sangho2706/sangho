@@ -450,6 +450,9 @@ class ReportTab(ttk.Frame):
             self.pattern_vars["filter"].set(
                 ("검증 통과 - 실행하면 매수 판단에 반영됩니다" if ps.get("is_useful")
                  else "아직 기준선 미달 - 실행해도 적용은 보류됩니다") + "  (봇 정지 중)")
+        elif ps.get("note"):
+            # 예: BTC 추세 모드 - 패턴 학습 자체를 쓰지 않는다 (설정값과 무관)
+            self.pattern_vars["filter"].set("사용 안 함 - " + str(ps["note"]))
         elif not ps.get("filter_on"):
             self.pattern_vars["filter"].set("꺼짐 - USE_PATTERN_FILTER=false")
         elif ps.get("applying"):

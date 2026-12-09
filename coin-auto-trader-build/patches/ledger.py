@@ -16,10 +16,21 @@ AutoLedger 가 자체적으로 관리하는 가상의 장부만 사용한다.
    경고를 남긴다 - 절대 사용자의 다른 자산에 손대지 않기 위함이다.
 
 장부는 data/ledger_state.json 에 저장되어 프로그램을 껐다 켜도 유지된다.
+
+저장 안전장치
+-------------
+- 저장은 임시 파일에 다 쓴 뒤 한 번에 바꿔치기한다(원자적 교체). 쓰는 도중
+  전원이 꺼져도 반쯤 쓰인 파일이 남지 않는다. 직전 내용은 .bak 으로 남긴다.
+- 파일이 있는데 읽을 수 없으면 조용히 새 장부로 시작하지 않는다. load_error 에
+  사유를 적어 두고, 실거래에서는 실행기(runner)가 시작을 거부한다. 장부를 잃은
+  채 실거래를 시작하면 이미 산 코인을 모르고 예산만큼 또 사기 때문이다.
 """
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -44,24 +55,55 @@ class Position:
 
 
 class AutoLedger:
-    def __init__(self, state_path: Path, budget_krw: float):
+    def __init__(self, state_path: Path, budget_krw: float, durable: bool = True):
         self.state_path = Path(state_path)
+        # durable=False 는 백테스트용이다. 임시 폴더에 수천 번 저장하므로 백업과
+        # 디스크 동기화를 생략하고 예전처럼 바로 쓴다 (실제 돈과 무관한 임시 장부).
+        self.durable = durable
         self.budget_krw = budget_krw
         self.cash_krw: float = budget_krw
         self.positions: dict[str, Position] = {}
         self.realized_pnl_krw: float = 0.0
+        # 결과를 확인하지 못한 실거래 주문 (BTC 추세 모드에서 사용). 프로그램을
+        # 껐다 켜도 '확인이 끝날 때까지 새 주문 금지' 가 유지되도록 장부에 함께 저장한다.
+        self.pending_order: Optional[dict] = None
+        self.created_new: bool = False   # 장부 파일이 없어서 이번에 새로 만들었는가
+        self.load_error: str = ""        # 장부 파일을 읽지 못한 사유 (없으면 빈 문자열)
         self._load()
 
     # ---------- 영속화 ----------
 
+    @property
+    def backup_path(self) -> Path:
+        return self.state_path.with_name(self.state_path.name + ".bak")
+
     def _load(self) -> None:
         if not self.state_path.exists():
+            if self.backup_path.exists():
+                # 본 파일만 사라지고 백업이 남아 있다 - 누가 지웠거나 옮기다 빠뜨린
+                # 경우다. 새 장부로 덮어쓰지 않고 사유만 남긴다.
+                self.load_error = (
+                    f"{self.state_path.name} 이 없는데 백업({self.backup_path.name})만 "
+                    "남아 있습니다")
+                return
+            self.created_new = True
             self._save()
             return
         try:
             data = json.loads(self.state_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            return
+            if not isinstance(data, dict):
+                raise ValueError("장부 형식이 아닙니다")
+            self._apply(data)
+        except (ValueError, TypeError, AttributeError, OSError) as exc:
+            # 읽지 못했다고 새 장부(예산 전액 현금, 보유 없음)로 조용히 시작하면
+            # 안 된다. 사유를 남기고, 어떻게 할지는 실행기가 정한다.
+            self.cash_krw = self.budget_krw
+            self.positions = {}
+            self.realized_pnl_krw = 0.0
+            self.pending_order = None
+            self.load_error = f"{type(exc).__name__}: {exc}"
+
+    def _apply(self, data: dict) -> None:
         # budget 이 바뀌었으면(사용자가 .env에서 예산을 수정) 기존 현금에 차액을 반영
         stored_budget = data.get("budget_krw", self.budget_krw)
         budget_delta = self.budget_krw - stored_budget
@@ -72,6 +114,8 @@ class AutoLedger:
             m: Position(**{k: v for k, v in p.items() if k in known})
             for m, p in data.get("positions", {}).items()
         }
+        pending = data.get("pending_order")
+        self.pending_order = pending if isinstance(pending, dict) else None
 
     def _save(self) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -85,9 +129,76 @@ class AutoLedger:
                 for m, p in self.positions.items()
             },
         }
-        self.state_path.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        if self.pending_order:
+            data["pending_order"] = self.pending_order
+        text = json.dumps(data, ensure_ascii=False, indent=2)
+
+        if not self.durable:
+            self.state_path.write_text(text, encoding="utf-8")
+            return
+
+        if self.load_error:
+            # 읽지 못한 파일을 덮어쓰기 전에 따로 보관한다 (직접 복구할 수 있게).
+            # 멀쩡할 수도 있는 예전 .bak 도 이 깨진 파일로 덮어쓰지 않는다.
+            self._keep_unreadable_copy()
+            self.load_error = ""
+        elif self.state_path.exists():
+            try:
+                shutil.copy2(self.state_path, self.backup_path)   # 직전 내용 백업
+            except OSError:
+                pass   # 백업 실패가 저장을 막아서는 안 된다
+
+        # 임시 파일에 다 쓰고 디스크에 내려보낸 뒤 한 번에 바꿔치기한다.
+        tmp_path = self.state_path.with_name(self.state_path.name + ".tmp")
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            for attempt in range(5):
+                try:
+                    os.replace(tmp_path, self.state_path)
+                    return
+                except PermissionError:
+                    # 윈도우에서 백신/탐색기가 파일을 잠깐 잡고 있을 때가 있다.
+                    time.sleep(0.1 * (attempt + 1))
+        except OSError:
+            pass
+        # 바꿔치기를 끝내 못 했으면 예전 방식으로라도 기록한다 (기록을 잃는 것보다 낫다).
+        self.state_path.write_text(text, encoding="utf-8")
+
+    def _keep_unreadable_copy(self) -> None:
+        """읽지 못한 장부(또는 본 파일 없이 남은 백업)를 덮어쓰기 전에 따로 보관한다."""
+        if self.state_path.exists():
+            source = self.state_path
+            target = self.state_path.with_name(self.state_path.name + ".corrupt")
+        elif self.backup_path.exists():
+            source = self.backup_path
+            target = self.backup_path.with_name(self.backup_path.name + ".old")
+        else:
+            return
+        try:
+            shutil.copy2(source, target)
+        except OSError:
+            pass
+
+    def set_pending_order(self, pending: Optional[dict]) -> None:
+        """결과를 확인하지 못한 주문을 기록하거나(dict) 지운다(None)."""
+        self.pending_order = dict(pending) if pending else None
+        self._save()
+
+    def correct_volume(self, market: str, new_volume: float) -> None:
+        """보유 수량만 실제 계좌에 맞춰 바로잡는다 (원가는 그대로).
+
+        예전 방식이 '시세로 추정한 수량' 을 적어 둬서 실제 체결 수량과 아주 조금
+        다른 경우에 쓴다. 판 것이 아니므로 현금/실현손익은 건드리지 않는다 -
+        같은 돈으로 조금 덜 산 것이니 평균 매수가만 그만큼 올라간다.
+        """
+        pos = self.positions.get(market)
+        if pos is None or pos.volume <= 0 or new_volume <= 0 or new_volume >= pos.volume:
+            return
+        pos.volume = new_volume
+        self._save()
 
     # ---------- 조회 ----------
 
