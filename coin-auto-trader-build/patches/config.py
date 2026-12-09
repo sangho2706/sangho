@@ -18,6 +18,30 @@ from dotenv import load_dotenv
 # 참조용 상수로만 둔다 - 나중에 설정으로 노출하면 이 상수도 같이 지운다.
 _STRATEGY_RSI_SELL_ABOVE = 75.0
 
+# 매매 방식(STRATEGY_MODE)으로 쓸 수 있는 값.
+#   btc_trend = BTC 추세 모드 (기본값). 비트코인만, 완성된 일봉 종가가 N일 평균
+#               위면 전액 보유 / 아니면 전액 현금. 수익 전략이 아니라 비트코인을
+#               들고 갈 때 손실을 줄이는 규칙이다.
+#   rsi_ma    = 예전 방식 (15분봉 RSI + 이동평균 + 손절/트레일링/패턴 모델).
+STRATEGY_MODES = ("btc_trend", "rsi_ma")
+BTC_TREND_SMA_DAYS_MIN = 20
+BTC_TREND_SMA_DAYS_MAX = 200
+
+
+def _get_int_strict(name: str, default: int) -> int:
+    """_get_int 와 같지만 숫자가 아닌 값을 조용히 기본값으로 바꾸지 않는다.
+
+    잘못 적은 값(예: '50일')이 아무 말 없이 기본값으로 바뀌면 사용자는 자기가
+    적은 값으로 돌고 있다고 착각한다. 범위를 벗어나는 값(-1)으로 돌려줘서
+    검증 단계에서 분명한 오류로 드러나게 한다."""
+    val = os.getenv(name)
+    if val is None or val.strip() == "":
+        return default
+    try:
+        return int(val.strip())
+    except ValueError:
+        return -1
+
 # exe(PyInstaller)로 빌드해도 기준 폴더가 임시폴더로 튀지 않도록 공용 모듈에서 가져온다.
 from app_paths import BASE_DIR
 ENV_PATH = BASE_DIR / ".env"
@@ -73,6 +97,24 @@ class Settings:
     # --- API 인증 ---
     upbit_access_key: str = field(default_factory=lambda: os.getenv("UPBIT_ACCESS_KEY", ""))
     upbit_secret_key: str = field(default_factory=lambda: os.getenv("UPBIT_SECRET_KEY", ""))
+
+    # --- 매매 방식 ---
+    # btc_trend(기본) = BTC 추세 모드, rsi_ma = 예전 15분봉 RSI+이동평균 방식.
+    #
+    # 예전 방식과 그 대안 14가지를 실제 업비트 데이터로 검증했더니 전부 현금으로
+    # 가만히 있는 것보다 손실이었다. 유일하게 값어치가 있던 것이 이 BTC 추세
+    # 규칙인데, 이것도 '수익 전략' 이 아니라 비트코인을 들고 갈 때 손실을 줄이는
+    # 규칙이다. 하락장에서 그냥 보유한 것보다 훨씬 덜 잃었고(BTC -60% 구간: 약
+    # -4%, 2018년: -28% 대 -78%, 2022년: -44% 대 -63%) 상승장은 대부분
+    # 따라갔지만, 하락장·횡보장에서 현금 보유를 이기지는 못하며 이 규칙 자체의
+    # 최대 낙폭도 약 45~50% 였다.
+    strategy_mode: str = field(
+        default_factory=lambda: (os.getenv("STRATEGY_MODE", "btc_trend") or "btc_trend").strip().lower()
+    )
+    # BTC 추세 모드에서 평균을 내는 완성 일봉 개수 (20~200, 검증 기본값 50).
+    btc_trend_sma_days: int = field(
+        default_factory=lambda: _get_int_strict("BTC_TREND_SMA_DAYS", 50)
+    )
 
     # --- 매매 안전장치 ---
     live_trading: bool = field(default_factory=lambda: _get_bool("LIVE_TRADING", False))
@@ -238,6 +280,26 @@ class Settings:
     reports_dir: Path = field(default_factory=lambda: BASE_DIR / "reports")
     logs_dir: Path = field(default_factory=lambda: BASE_DIR / "logs")
 
+    def validate_strategy(self) -> list[str]:
+        """매매 방식 설정의 문제 목록. 모의매매에서도 반드시 확인한다
+        (잘못 적은 값으로 엉뚱한 방식이 조용히 도는 일을 막는다)."""
+        problems = []
+        if self.strategy_mode not in STRATEGY_MODES:
+            problems.append(
+                "STRATEGY_MODE 값 '%s' 은(는) 알 수 없는 매매 방식입니다. "
+                "btc_trend(BTC 추세 모드, 권장) 또는 rsi_ma(예전 방식) 중 하나로 적으세요."
+                % self.strategy_mode
+            )
+        elif self.strategy_mode == "btc_trend":
+            n = self.btc_trend_sma_days
+            if (not isinstance(n, int) or isinstance(n, bool)
+                    or not (BTC_TREND_SMA_DAYS_MIN <= n <= BTC_TREND_SMA_DAYS_MAX)):
+                problems.append(
+                    "BTC_TREND_SMA_DAYS 는 %d~%d 사이의 정수여야 합니다 (검증한 기본값 50)."
+                    % (BTC_TREND_SMA_DAYS_MIN, BTC_TREND_SMA_DAYS_MAX)
+                )
+        return problems
+
     def validate_for_live(self) -> list[str]:
         """실거래 모드로 전환하기 전에 확인해야 할 문제 목록을 반환한다."""
         problems = []
@@ -247,6 +309,16 @@ class Settings:
             problems.append("UPBIT_SECRET_KEY 가 설정되지 않았습니다.")
         if self.auto_trading_budget_krw <= 0:
             problems.append("AUTO_TRADING_BUDGET_KRW 는 0보다 커야 합니다.")
+        problems.extend(self.validate_strategy())
+        if self.strategy_mode == "btc_trend":
+            # BTC 추세 모드는 비트코인 하나만, 가진 현금 전부로 사고 전부 판다.
+            # 종목당 비중/RSI/패턴/손절/종목 선정 설정은 쓰지 않으므로, 그쪽
+            # 값이 어떻든 실거래 시작을 막지 않는다.
+            if 0 < self.auto_trading_budget_krw < 5000:
+                problems.append(
+                    "AUTO_TRADING_BUDGET_KRW 가 업비트 최소 주문 금액(5,000원)보다 작습니다."
+                )
+            return problems
         if not (0 < self.max_position_ratio <= 1):
             problems.append("MAX_POSITION_RATIO 는 0~1 사이여야 합니다.")
         if self.pattern_entry_mode not in ("signal", "filter", "off"):

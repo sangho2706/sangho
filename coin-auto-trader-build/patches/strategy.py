@@ -37,7 +37,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, Optional
+from datetime import date, datetime, timedelta, timezone
+from typing import Callable, Literal, Optional
 
 import numpy as np
 import pandas as pd
@@ -280,3 +281,153 @@ class RsiMaCrossStrategy(Strategy):
 
 
 DEFAULT_STRATEGY = RsiMaCrossStrategy
+
+
+# ---------------------------------------------------------------------------
+# BTC 추세 모드
+# ---------------------------------------------------------------------------
+
+@dataclass
+class TrendStatus:
+    """BtcTrendStrategy 가 '완성된 일봉' 으로 계산한 현재 추세 상태.
+
+    above 가 None 이면 판단할 수 없다는 뜻이다(일봉 부족/최신 일봉 미수신).
+    이때는 아무 매매도 하지 않고 지금 상태를 그대로 둔다.
+    """
+
+    above: Optional[bool]              # True = 종가 > 평균(보유), False = 현금
+    close: float = 0.0                 # 마지막 완성 일봉의 종가
+    sma: float = 0.0                   # 최근 N개 완성 일봉 종가의 단순평균
+    n: int = 0                         # 평균 기간 N
+    candle_date: Optional[date] = None  # 사용한 일봉의 날짜 (UTC 기준 = 업비트 일봉 날짜)
+    completed: int = 0                 # 완성된 일봉 개수
+    reason: str = ""
+
+    def summary(self) -> str:
+        """화면/로그에 쓰는 한 줄 요약."""
+        if self.above is None:
+            return f"BTC 추세 판단 보류 - {self.reason}"
+        sign = ">" if self.above else "≤"
+        action = "보유" if self.above else "현금 대기"
+        return (f"BTC 종가 {self.close:,.0f}원 {sign} {self.n}일 평균 "
+                f"{self.sma:,.0f}원 → {action} ({self.candle_date} 일봉 기준)")
+
+
+class BtcTrendStrategy(Strategy):
+    """BTC 추세 모드 - 비트코인 하나만, 하루에 한 번만 판단하는 규칙.
+
+    규칙 (실제 업비트 데이터로 검증한 그대로, 아무것도 더하지 않는다)
+    -----------------------------------------------------------------
+    - 업비트 일봉은 00:00 UTC(= 한국시간 오전 9시)에 마감된다.
+    - '완성된' KRW-BTC 일봉만 본다. 아직 만들어지는 중인 오늘 일봉은 절대 쓰지 않는다.
+    - 마지막 완성 종가 > 최근 N개 완성 종가의 단순평균  → 전액 비트코인 보유
+      그렇지 않으면                                      → 전액 현금
+    - 손절/트레일링/익절/RSI/패턴 모델/종목 선정은 전혀 쓰지 않는다.
+      (그런 장치를 더하면 검증한 규칙과 다른 것이 되어 검증 결과가 무의미해진다.)
+    - 한 달에 1~2번 정도만 매매가 일어난다.
+
+    이것은 '수익 전략' 이 아니라 비트코인을 들고 갈 때 '손실을 줄이는 규칙' 이다.
+    하락장에서 그냥 들고 있는 것보다 훨씬 덜 잃었고 상승장은 대부분 따라갔지만,
+    하락장·횡보장에서 현금으로 가만히 있는 것을 이기지는 못한다.
+
+    진행 중인 일봉을 걸러내는 방법
+    -----------------------------
+    호출하는 쪽이 미리 잘라 줬다고 가정하지 않는다. 각 일봉의 '시작 시각(UTC)' 을
+    구해 시작 + 24시간이 지금(UTC) 이전인 것만 완성된 일봉으로 본다. 그래서 오전
+    9시 직전(오늘 일봉이 아직 진행 중)과 직후(방금 마감된 일봉이 마지막 줄이거나,
+    새 일봉이 막 생긴 상태) 모두 올바르게 동작한다.
+
+    pyupbit 의 일봉 인덱스는 시간대 정보가 없는 한국시간(예: 2026-12-09 09:00:00)
+    이다. 시간대 없는 인덱스는 한국시간으로 보고 9시간을 빼 UTC 로 바꾼다. 단,
+    시각이 정확히 00:00 이면 이미 UTC 날짜로 표기된 것으로 본다.
+    """
+
+    name = "btc_trend"
+    market = "KRW-BTC"
+
+    def __init__(self, sma_days: int = 50,
+                 now_fn: Optional[Callable[[], datetime]] = None):
+        self.sma_days = int(sma_days)
+        # 테스트에서 '지금' 을 바꿔 끼울 수 있게 한다. 기본은 실제 현재 UTC 시각.
+        self.now_fn = now_fn
+
+    # ---------- 시간 처리 ----------
+
+    def _now_utc(self, now: Optional[datetime] = None) -> datetime:
+        if now is None:
+            now = self.now_fn() if self.now_fn is not None else datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)   # 시간대가 없으면 UTC 로 본다
+        return now.astimezone(timezone.utc)
+
+    @staticmethod
+    def _candle_starts_utc(index) -> pd.DatetimeIndex:
+        """각 일봉의 시작 시각을 '시간대 없는 UTC' 로 돌려준다."""
+        idx = pd.DatetimeIndex(pd.to_datetime(index))
+        if idx.tz is not None:
+            return idx.tz_convert("UTC").tz_localize(None)
+        at_midnight = (idx == idx.normalize())
+        # 00:00 = 이미 UTC 날짜 표기, 그 밖(보통 09:00) = 한국시간 표기
+        return pd.DatetimeIndex(np.where(at_midnight, idx, idx - pd.Timedelta(hours=9)))
+
+    def completed_closes(self, df: Optional[pd.DataFrame],
+                         now: Optional[datetime] = None) -> pd.Series:
+        """완성된 일봉의 종가만 (UTC 날짜 순). 진행 중인 일봉은 여기서 빠진다."""
+        if df is None or len(df) == 0 or "close" not in df:
+            return pd.Series(dtype=float)
+        now_naive = self._now_utc(now).replace(tzinfo=None)
+        starts = self._candle_starts_utc(df.index)
+        closes = pd.Series(df["close"].to_numpy(dtype=float), index=starts)
+        closes = closes[~closes.isna()]
+        done = closes[closes.index + pd.Timedelta(days=1) <= pd.Timestamp(now_naive)]
+        done = done[~done.index.duplicated(keep="last")].sort_index()
+        return done
+
+    # ---------- 판단 ----------
+
+    def evaluate(self, df: Optional[pd.DataFrame],
+                 now: Optional[datetime] = None) -> TrendStatus:
+        n = self.sma_days
+        now_utc = self._now_utc(now)
+        closes = self.completed_closes(df, now_utc)
+        if len(closes) < n:
+            return TrendStatus(
+                above=None, n=n, completed=len(closes),
+                reason=f"완성된 일봉이 {len(closes)}개뿐이라 {n}일 평균을 계산할 수 없습니다",
+            )
+
+        last_start = closes.index[-1]
+        candle_date = last_start.date()
+        # 가장 최근에 마감된 일봉(= 어제 UTC 날짜)이 아직 안 들어왔으면 판단하지
+        # 않는다. 하루 전 일봉으로 사고팔았다가 몇 분 뒤 최신 일봉이 들어와
+        # 되돌리는 일을 막기 위해서다.
+        expected = (now_utc - timedelta(days=1)).date()
+        if candle_date != expected:
+            return TrendStatus(
+                above=None, n=n, completed=len(closes), candle_date=candle_date,
+                reason=(f"최신 일봉({expected})이 아직 수신되지 않았습니다 "
+                        f"(받은 마지막 완성 일봉 {candle_date}). PC 시계도 확인하세요"),
+            )
+
+        close = float(closes.iloc[-1])
+        sma = float(closes.iloc[-n:].mean())
+        return TrendStatus(above=close > sma, close=close, sma=sma, n=n,
+                           candle_date=candle_date, completed=len(closes))
+
+    def decide(self, df: pd.DataFrame,
+               position: Optional[PositionState] = None,
+               now: Optional[datetime] = None) -> Decision:
+        st = self.evaluate(df, now)
+        if st.above is None:
+            return Decision("hold", st.reason)
+
+        pos = position or PositionState()
+        detail = (f"종가 {st.close:,.0f}원, {st.n}일 평균 {st.sma:,.0f}원, "
+                  f"{st.candle_date} 일봉 기준")
+        if st.above:
+            if pos.has_position:
+                return Decision("hold", f"BTC 추세 유지 - 종가 > {st.n}일 평균, 계속 보유 ({detail})")
+            return Decision("buy", f"BTC 추세 매수 - 종가 > {st.n}일 평균 ({detail})")
+        if pos.has_position:
+            return Decision("sell", f"BTC 추세 이탈 매도 - 종가 ≤ {st.n}일 평균 ({detail})")
+        return Decision("hold", f"BTC 추세 아님 - 종가 ≤ {st.n}일 평균, 현금 대기 ({detail})")

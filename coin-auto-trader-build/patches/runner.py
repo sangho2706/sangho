@@ -14,6 +14,15 @@
   실주문을 시도한다. 기본값(false)에서는 항상 모의매매.
 - 하루 손실 한도(DAILY_LOSS_LIMIT_RATIO)를 넘으면 그날은 매수를 중단한다
   (보유 포지션 매도/리스크 관리는 계속 동작).
+
+매매 방식 (STRATEGY_MODE)
+------------------------
+- btc_trend (기본): BTC 추세 모드. KRW-BTC 하나만 보고, 완성된 일봉 종가가
+  N일 평균 위면 전액 보유 / 아니면 전액 현금. 종목 선정, 패턴 학습, 빠른 위험
+  점검(손절/트레일링), 일일 손실 한도는 이 모드에서 전부 건너뛴다 - 그런 장치를
+  섞으면 실제 데이터로 검증한 규칙과 다른 것이 되기 때문이다.
+  수익 전략이 아니라 비트코인을 들고 갈 때 손실을 줄이는 규칙이다.
+- rsi_ma: 예전 방식. 위 설명 그대로 동작한다.
 """
 from __future__ import annotations
 
@@ -30,7 +39,7 @@ from db import Database
 from exchange import ExchangeClient
 from ledger import AutoLedger, LedgerError
 from market_screener import scan_top_candidates
-from strategy import DEFAULT_STRATEGY
+from strategy import DEFAULT_STRATEGY, BtcTrendStrategy
 import patterns as pattern_mod
 import report as report_mod
 
@@ -40,6 +49,12 @@ logging.basicConfig(
 )
 log = logging.getLogger("runner")
 
+MODE_BTC_TREND = "btc_trend"
+MODE_RSI_MA = "rsi_ma"
+BTC_MARKET = "KRW-BTC"
+MIN_ORDER_KRW = 5000   # 업비트 원화마켓 최소 주문 금액
+LEGACY_CLEANUP_REASON = "BTC 추세 모드 전환 - 기존 보유 정리"
+
 
 class SettingsError(Exception):
     """실거래 전환에 필요한 설정이 미비할 때 발생 (GUI/CLI가 각자의 방식으로 처리)."""
@@ -48,6 +63,15 @@ class SettingsError(Exception):
 class TraderApp:
     def __init__(self, settings: Settings, on_tick: Optional[Callable[[dict], None]] = None):
         self.settings = settings
+        # 매매 방식은 모의매매에서도 반드시 확인한다. 잘못 적은 값으로 엉뚱한
+        # 방식이 조용히 돌면 사용자는 그 사실을 알 방법이 없다.
+        strategy_problems = settings.validate_strategy()
+        if strategy_problems:
+            for p in strategy_problems:
+                log.error("  - %s", p)
+            raise SettingsError("매매 방식 설정에 문제가 있습니다: " + " / ".join(strategy_problems))
+        self.mode: str = settings.strategy_mode
+        self.btc_trend_mode: bool = self.mode == MODE_BTC_TREND
         self.db = Database(settings.db_path)
         self.exchange = ExchangeClient(
             settings.upbit_access_key, settings.upbit_secret_key, settings.live_trading
@@ -55,24 +79,33 @@ class TraderApp:
         self.ledger = AutoLedger(
             settings.db_path.parent / "ledger_state.json", settings.auto_trading_budget_krw
         )
-        self.strategy = DEFAULT_STRATEGY(
-            stop_loss_pct=settings.stop_loss_pct,
-            trail_start_pct=settings.trail_start_pct,
-            trail_drawdown_pct=settings.trail_drawdown_pct,
-            take_profit_pct=settings.take_profit_pct,
-            max_hold_bars=settings.max_hold_bars,
-            use_pullback_entry=settings.use_pullback_entry,
-            pullback_rsi_below=settings.pullback_rsi_below,
-            use_strong_trend_entry=settings.use_strong_trend_entry,
-            strong_entry_rsi_max=settings.strong_entry_rsi_max,
-            pullback_max_rsi_jump=settings.pullback_max_rsi_jump,
-        )
+        if self.btc_trend_mode:
+            self.strategy = BtcTrendStrategy(sma_days=settings.btc_trend_sma_days)
+        else:
+            self.strategy = DEFAULT_STRATEGY(
+                stop_loss_pct=settings.stop_loss_pct,
+                trail_start_pct=settings.trail_start_pct,
+                trail_drawdown_pct=settings.trail_drawdown_pct,
+                take_profit_pct=settings.take_profit_pct,
+                max_hold_bars=settings.max_hold_bars,
+                use_pullback_entry=settings.use_pullback_entry,
+                pullback_rsi_below=settings.pullback_rsi_below,
+                use_strong_trend_entry=settings.use_strong_trend_entry,
+                strong_entry_rsi_max=settings.strong_entry_rsi_max,
+                pullback_max_rsi_jump=settings.pullback_max_rsi_jump,
+            )
         self.on_tick = on_tick  # GUI 등에서 매 루프 결과를 받아가기 위한 콜백 (선택)
         self.last_snapshot: dict = {}
         self._day_start_value: float | None = None
         self._day_start_date = None
         self._last_report_at: datetime | None = None
-        self._watchlist: list[str] = list(settings.target_markets)
+        self._watchlist: list[str] = (
+            [BTC_MARKET] if self.btc_trend_mode else list(settings.target_markets)
+        )
+        # BTC 추세 모드 표시용 (화면/로그에 쓰는 한 줄 요약과 세부 값)
+        self.trend_status: str = ""
+        self.trend_detail: dict = {}
+        self._last_trend_logged: str = ""
         self._last_scan_at: datetime | None = None
         self._last_scan_summary: str = ""
 
@@ -94,7 +127,11 @@ class TraderApp:
 
         # 상승 패턴 학습
         self.pattern_model_path = settings.db_path.parent / "pattern_model.json"
-        self.pattern_model = pattern_mod.PatternModel.load(self.pattern_model_path)
+        # BTC 추세 모드에서는 패턴 모델을 아예 읽지 않는다 (매매에 쓰지 않음).
+        self.pattern_model = (
+            None if self.btc_trend_mode
+            else pattern_mod.PatternModel.load(self.pattern_model_path)
+        )
         self.pattern_stats: dict = {}
         self._last_train_at: datetime | None = None
 
@@ -109,14 +146,28 @@ class TraderApp:
             log.warning(
                 "⚠️  실거래 모드로 시작합니다. 자동매매 예산: %s원, 대상: %s",
                 f"{settings.auto_trading_budget_krw:,.0f}",
-                "자동 선정" if settings.auto_select_markets else settings.target_markets,
+                BTC_MARKET if self.btc_trend_mode
+                else ("자동 선정" if settings.auto_select_markets else settings.target_markets),
             )
         else:
             log.info(
                 "모의매매(paper) 모드로 시작합니다. 실제 주문은 나가지 않습니다. "
                 "실거래로 전환하려면 .env 의 LIVE_TRADING=true 로 바꾸세요."
             )
-        if settings.auto_select_markets:
+        if self.btc_trend_mode:
+            log.info(
+                "BTC 추세 모드: 비트코인(KRW-BTC)만 거래합니다. 완성된 일봉 종가가 "
+                "%d일 평균보다 높으면 전액 보유, 아니면 전액 현금입니다 (판단 기준은 "
+                "하루 한 번, 한국시간 오전 9시에 마감되는 일봉 / 매매는 한 달에 1~2번 정도).",
+                settings.btc_trend_sma_days,
+            )
+            log.info(
+                "이 모드는 수익 전략이 아니라 비트코인을 들고 갈 때 손실을 줄이는 "
+                "규칙입니다. 하락장·횡보장에서 현금 보유를 이기지는 못하며, 이 규칙 "
+                "자체도 과거에 최대 약 45~50%% 까지 밀린 적이 있습니다. 종목 선정, "
+                "패턴 학습, 손절/트레일링, 일일 손실 한도는 이 모드에서 쓰지 않습니다."
+            )
+        elif settings.auto_select_markets:
             log.info(
                 "종목 자동 선정 모드: 매 %d분마다 전체 원화마켓을 스캔해 상위 %d개를 "
                 "후보로 삼고, 그 안에서 RSI+이동평균 전략이 매수 타이밍을 판단합니다.",
@@ -243,6 +294,9 @@ class TraderApp:
     def prepare_patterns(self, progress=None) -> dict:
         """구동 시작 시 호출. 상승 패턴 표본이 목표치보다 적으면 과거 데이터로
         채운 뒤 학습한다. 이미 충분하면 학습만 다시 한다."""
+        if self.btc_trend_mode:
+            log.info("BTC 추세 모드에서는 상승 패턴 학습을 쓰지 않으므로 건너뜁니다.")
+            return {}
         if not self.settings.pattern_learning_enabled:
             log.info("패턴 학습이 꺼져 있습니다 (PATTERN_LEARNING_ENABLED=false).")
             return {}
@@ -265,6 +319,8 @@ class TraderApp:
         return self.pattern_stats
 
     def _maybe_retrain(self) -> None:
+        if self.btc_trend_mode:
+            return
         if not self.settings.pattern_learning_enabled:
             return
         hours = self.settings.pattern_retrain_hours
@@ -287,6 +343,33 @@ class TraderApp:
 
     def pattern_summary(self) -> dict:
         """GUI 표시용 학습 현황."""
+        if self.btc_trend_mode:
+            # 이 모드에서는 패턴 모델이 매매에 전혀 관여하지 않는다. 화면이
+            # '반영 중' 으로 오해하지 않도록 꺼진 상태로 알려 준다. 키 구성은
+            # 예전과 같게 유지한다 (화면 코드가 그대로 읽는다).
+            return {
+                "total": self.db.count_patterns(),
+                "rising": self.db.count_patterns(label=1),
+                "target": self.settings.pattern_target_rising,
+                "trained_at": "",
+                "accuracy": 0.0,
+                "n_samples": 0,
+                "filter_on": False,
+                "entry_mode": "off",
+                "rise_threshold_pct": self.settings.pattern_rise_threshold_pct,
+                "horizon_bars": self.settings.pattern_horizon_bars,
+                "is_useful": False,
+                "applying": False,
+                "val_precision": 0.0,
+                "val_base_rate": 0.0,
+                "val_signals": 0,
+                "val_samples": 0,
+                "edge": 0.0,
+                "z_score": 0.0,
+                "threshold": self.settings.pattern_min_proba,
+                "active": False,
+                "note": "BTC 추세 모드에서는 패턴 학습을 사용하지 않습니다",
+            }
         m = self.pattern_model
         applying = bool(self.settings.use_pattern_filter
                         and m is not None and getattr(m, "is_useful", False))
@@ -342,6 +425,9 @@ class TraderApp:
         self._rise_baseline[market] = (now, price)   # 기록 후 기준 갱신
 
     def trade_loop_once(self) -> None:
+        if self.btc_trend_mode:
+            self._btc_trend_loop_once()
+            return
         price_cache: dict[str, float] = {}
         self._skip_counts = {}
         self._maybe_reset_day(price_cache)
@@ -385,6 +471,8 @@ class TraderApp:
             "pattern": self.pattern_summary(),
             "account": self.account_overview(total_value),
             "skip_summary": self.last_skip_summary,
+            "strategy_mode": self.mode,
+            "trend_status": "",
         }
         if self.on_tick:
             try:
@@ -395,6 +483,214 @@ class TraderApp:
         self._log_skip_summary()
         self._maybe_retrain()
         self._maybe_generate_report()
+
+    # ---------- BTC 추세 모드 ----------
+
+    def _btc_safe_price_lookup(self, cache: dict):
+        """평가액 계산용 현재가 조회. 조회에 실패한 종목은 평균 매수가로 대신한다
+        (정리 못 한 예전 종목 하나 때문에 화면 갱신 전체가 깨지지 않게)."""
+        def _fn(market: str) -> float:
+            if market not in cache:
+                try:
+                    cache[market] = self.exchange.get_current_price(market)
+                except Exception:
+                    log.debug("%s 현재가 조회 실패 - 평균 매수가로 평가", market, exc_info=True)
+                    return self.ledger.get_position(market).avg_price
+            return cache[market]
+        return _fn
+
+    def _btc_trend_loop_once(self) -> None:
+        """BTC 추세 모드의 한 주기.
+
+        종목 선정, 패턴 수집/학습/필터, 상승 기록, 일일 손실 한도는 여기서
+        호출하지 않는다. 판단은 '지금 상태' 만 보고 하므로(완성된 일봉이 평균
+        위인가 + 지금 들고 있는가) 매 주기 다시 계산해도 같은 일봉으로는 주문이
+        한 번만 나간다.
+        """
+        price_cache: dict[str, float] = {}
+        self._skip_counts = {}
+        self._watchlist = [BTC_MARKET]
+
+        # 1) 예전 방식에서 남은 다른 코인을 먼저 정리한다 (판 돈까지 BTC 판단에 쓴다).
+        self._liquidate_legacy_positions(price_cache)
+
+        # 2) 비트코인 판단과 주문
+        try:
+            self._process_btc_trend(price_cache)
+        except Exception:
+            log.exception("BTC 추세 판단 중 오류 - 이번 주기는 아무 매매도 하지 않습니다")
+            self.trend_status = "BTC 추세 판단 실패 - 다음 주기에 다시 시도합니다"
+            self.trend_detail = {}
+
+        if self.trend_status != self._last_trend_logged:
+            log.info("[BTC 추세] %s", self.trend_status)
+            self._last_trend_logged = self.trend_status
+        else:
+            log.debug("[BTC 추세] %s", self.trend_status)
+
+        lookup = self._btc_safe_price_lookup(price_cache)
+        total_value = self.ledger.total_value(lookup)
+        holdings_value = total_value - self.ledger.cash_krw
+        self.db.log_ledger_snapshot(self.ledger.cash_krw, holdings_value, self.ledger.budget_krw)
+
+        # account_overview 가 last_skip_summary 를 비우므로 먼저 부르고,
+        # 그 뒤에 이번 주기 요약(추세 한 줄)을 넣는다.
+        account = self.account_overview(total_value)
+        self.last_skip_summary = self.trend_status
+
+        self.last_snapshot = {
+            "ts": datetime.now(),
+            "cash_krw": self.ledger.cash_krw,
+            "holdings_value_krw": holdings_value,
+            "total_value_krw": total_value,
+            "budget_krw": self.ledger.budget_krw,
+            "pnl_krw": total_value - self.ledger.budget_krw,
+            "pnl_pct": ((total_value - self.ledger.budget_krw) / self.ledger.budget_krw * 100)
+                        if self.ledger.budget_krw else 0.0,
+            "watchlist": list(self._watchlist),
+            "holdings": {m: p.volume for m, p in self.ledger.positions.items() if p.volume > 0},
+            "live_trading": self.settings.live_trading,
+            "uptime_sec": self.uptime_seconds(),
+            "uptime_text": self.uptime_text(),
+            "session_id": self._session_id,
+            "session_realized_pnl_krw": self.ledger.realized_pnl_krw - self._session_start_realized,
+            "session_trades": self._session_trade_count,
+            "pattern": self.pattern_summary(),
+            "account": account,
+            "skip_summary": self.trend_status,
+            "strategy_mode": self.mode,
+            "trend_status": self.trend_status,
+            "trend": dict(self.trend_detail),
+        }
+        if self.on_tick:
+            try:
+                self.on_tick(self.last_snapshot)
+            except Exception:
+                log.exception("on_tick 콜백 처리 중 오류")
+
+        self._maybe_generate_report()
+
+    def _liquidate_legacy_positions(self, price_cache: dict) -> None:
+        """예전 방식(rsi_ma)에서 사 둔 다른 코인을 전부 판다.
+
+        BTC 추세 모드는 비트코인만 들거나 전액 현금이어야 한다. 대상은 자동매매
+        장부에 기록된 수량뿐이다 - _execute_sell 이 장부 수량(실거래에서는 실제
+        잔고와 비교해 더 작은 쪽)까지만 팔기 때문에, 사용자가 직접 사서 들고 있는
+        코인은 건드리지 않는다. 실패한 종목은 다음 주기에 다시 시도한다.
+        """
+        leftovers = [m for m in self._held_markets() if m != BTC_MARKET]
+        if not leftovers:
+            return
+        log.warning("BTC 추세 모드 전환: 예전 방식에서 남은 자동매매 보유 종목 %d개를 "
+                    "정리합니다 (자동매매 장부 수량만, 수동 보유분은 건드리지 않음): %s",
+                    len(leftovers), leftovers)
+        for market in leftovers:
+            try:
+                price = self.exchange.get_current_price(market)
+            except Exception:
+                log.exception("%s 현재가 조회 실패 - 이번 주기에는 정리하지 못했습니다 "
+                              "(다음 주기에 다시 시도)", market)
+                continue
+            price_cache[market] = price
+            if self._execute_sell(market, price, LEGACY_CLEANUP_REASON):
+                self._note_skip("기존 보유 정리")
+            else:
+                log.warning("%s 기존 보유 정리 매도가 실행되지 않았습니다 "
+                            "(다음 주기에 다시 시도)", market)
+
+    def _process_btc_trend(self, price_cache: dict) -> None:
+        n = self.settings.btc_trend_sma_days
+        # 진행 중인 오늘 일봉이 섞여 와도 전략이 스스로 걸러내므로 넉넉히 받는다.
+        df = self.exchange.get_ohlcv(BTC_MARKET, interval="day", count=n + 15)
+        status = self.strategy.evaluate(df)
+        position = self.ledger.position_state(BTC_MARKET)
+        holding = position.has_position
+        self.trend_detail = {
+            "above": status.above,
+            "close": status.close,
+            "sma": status.sma,
+            "n": status.n,
+            "candle_date": str(status.candle_date) if status.candle_date else "",
+            "completed_candles": status.completed,
+            "holding": holding,
+        }
+        if status.above is None:
+            # 판단할 수 없으면 지금 상태를 그대로 둔다 (사지도 팔지도 않는다).
+            self.trend_status = status.summary()
+            self._note_skip("판단 보류")
+            return
+
+        decision = self.strategy.decide(df, position)
+        self.trend_status = status.summary()
+
+        # 주문/평가에 쓸 현재가. 실패하면 방금 받은 일봉의 마지막 값으로 대신한다.
+        try:
+            price = self.exchange.get_current_price(BTC_MARKET)
+        except Exception:
+            log.debug("BTC 현재가 조회 실패 - 일봉 마지막 값 사용", exc_info=True)
+            price = float(df["close"].iloc[-1])
+        price_cache[BTC_MARKET] = price
+        self.db.log_price(BTC_MARKET, price)
+
+        if decision.signal == "sell":
+            if self._execute_sell(BTC_MARKET, price, decision.reason):
+                self._note_skip("매도 실행")
+            self.trend_detail["holding"] = self.ledger.get_position(BTC_MARKET).volume > 0
+            return
+
+        if not status.above:
+            return   # 현금 대기
+
+        # 추세가 위다 = 전액 비트코인이어야 한다.
+        if decision.signal == "buy":
+            self._buy_btc_with_all_cash(price, decision.reason)
+        elif holding:
+            # 이미 들고 있는데 현금이 의미 있게 남아 있는 경우(예전 방식에서 일부만
+            # 사 둔 BTC, 방금 정리한 다른 코인 대금, 예산 증액)에는 남은 현금도
+            # 넣어 '전액 보유' 를 맞춘다. 수수료만큼 남는 잔돈으로 주문이 반복되지
+            # 않도록 전체 자산의 2% 이상일 때만 한다.
+            cash = self.ledger.cash_krw
+            total = cash + self.ledger.get_position(BTC_MARKET).volume * price
+            if cash >= MIN_ORDER_KRW and total > 0 and cash >= total * 0.02:
+                self._buy_btc_with_all_cash(
+                    price, f"BTC 추세 유지 중 남은 현금 추가 매수 - 종가 > {status.n}일 평균 "
+                           f"(종가 {status.close:,.0f}원, {status.n}일 평균 {status.sma:,.0f}원, "
+                           f"{status.candle_date} 일봉 기준)")
+        self.trend_detail["holding"] = self.ledger.get_position(BTC_MARKET).volume > 0
+
+    def _buy_btc_with_all_cash(self, price: float, reason: str) -> bool:
+        """자동매매 현금 전부로 비트코인을 산다 (종목당 비중 제한을 쓰지 않는다).
+
+        수수료까지 합쳐 현금을 넘지 않도록 주문 금액을 현금 / (1 + 수수료율) 로
+        잡고 원 단위로 내린다. 그래서 수수료만큼(약 0.05%)의 잔돈이 현금에 남는다.
+        """
+        from exchange import UPBIT_FEE_RATE
+
+        cash = self.ledger.cash_krw
+        krw_amount = float(int(cash / (1 + UPBIT_FEE_RATE)))
+        if krw_amount < MIN_ORDER_KRW:
+            log.info("BTC 매수 신호지만 자동매매 현금이 %.0f원뿐이라 업비트 최소 주문 "
+                     "금액(5,000원)에 못 미쳐 사지 못합니다.", cash)
+            self._note_skip("예산 부족")
+            return False
+        mode = "live" if self.settings.live_trading else "paper"
+        try:
+            order = self.exchange.buy_market(BTC_MARKET, krw_amount, price)
+        except Exception:
+            log.exception("%s 매수 주문 실패", BTC_MARKET)
+            return False
+        try:
+            self.ledger.record_buy(BTC_MARKET, order.krw_amount, order.volume, order.fee_krw)
+        except LedgerError:
+            log.exception("장부 기록 실패 (매수 금액이 자동매매 현금을 넘음) - 확인 필요")
+            return False
+        self.db.log_trade(BTC_MARKET, "buy", order.price, order.volume, order.krw_amount,
+                          order.fee_krw, reason, mode, self.strategy.name)
+        self._session_trade_count += 1
+        self._note_skip("매수 실행")
+        log.info("[매수] %s %.0f원 @ %.0f (%s)", BTC_MARKET, order.krw_amount, order.price,
+                 reason)
+        return True
 
     def _log_skip_summary(self) -> None:
         """이번 주기에 각 종목이 어떻게 처리됐는지 한 줄로 남긴다.
@@ -528,6 +824,8 @@ class TraderApp:
         선을 넘었는가' 만은 현재가 조회(인증 불필요, 가벼움) 만으로 훨씬
         자주 확인한다. 보유 종목이 보통 1~3개뿐이라 호출 부담도 작다.
         """
+        if self.btc_trend_mode:
+            return   # BTC 추세 모드에는 손절/트레일링이 없다 (검증한 규칙 그대로)
         held = [m for m, p in self.ledger.positions.items() if p.volume > 0]
         for market in held:
             try:
@@ -751,7 +1049,7 @@ class TraderApp:
 
                 # 판단 루프(interval_sec, 보통 5분) 사이사이에 손절/트레일링만
                 # 현재가로 자주 확인한다. 0 이면 끈 것이다.
-                if risk_interval > 0:
+                if risk_interval > 0 and not self.btc_trend_mode:
                     since_risk_check += chunk
                     if since_risk_check >= risk_interval:
                         since_risk_check = 0.0
