@@ -1,0 +1,6 @@
+pyupbit>=0.2.33
+requests
+pandas
+numpy
+python-dotenv
+openpyxl

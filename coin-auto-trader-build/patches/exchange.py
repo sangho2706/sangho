@@ -189,6 +189,12 @@ class ExchangeClient:
         self._detail_tries = 6                 # 체결 내역 조회 횟수
         self._detail_wait = 0.5                # 체결 내역 조회 간격(초)
 
+        # .env.example 의 안내 문구("여기에_발급받은_...")를 그대로 둔 경우는 키가 없는 것으로 본다.
+        if access_key and not access_key.isascii():
+            access_key = ""
+        if secret_key and not secret_key.isascii():
+            secret_key = ""
+
         if live_trading:
             if pyupbit is None:
                 raise RuntimeError(
