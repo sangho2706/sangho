@@ -2,7 +2,8 @@
 ==================================================
 
 1. 압축 풀기
-   - 이 zip 을 C:\coin-auto-trader 에 풉니다.
+   - zip 을 오른쪽 클릭 -> "압축 풀기" -> 풀 위치를 C:\ 로 바꿉니다.
+     그러면 C:\coin-auto-trader 폴더가 생깁니다.
      (바탕화면/OneDrive/한글 경로보다 C 드라이브 바로 아래가 문제가 적습니다)
    - 풀고 나면 C:\coin-auto-trader 안에 app.py, run.bat, build_exe.bat 등이 바로 보여야 합니다.
 
