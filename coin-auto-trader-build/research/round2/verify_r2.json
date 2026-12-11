@@ -1,0 +1,852 @@
+{
+ "candidate": "R2_core_sat",
+ "rule": "when BTC close > SMA(50): c in BTC + (1-c)/K in each of top-K non-BTC liquid coins by L-day return (>0, weekly), else cash; L in {30,60,90}, K in {3,5}, c in {0.5,0.7}",
+ "reported": {
+  "oos_return": 12.86578184976223,
+  "sharpe": 0.9445574801677306,
+  "mdd": -0.5154434768955769,
+  "stress_return": 10.347721039085828,
+  "criteria_passed": [
+   1,
+   2,
+   3,
+   6,
+   7
+  ],
+  "n_trials": 383
+ },
+ "repro": {
+  "repro": {
+   "total_return": {
+    "reported": 12.86578184976223,
+    "rerun": 12.86578184976223
+   },
+   "sharpe": {
+    "reported": 0.9445574801677306,
+    "rerun": 0.9445574801677306
+   },
+   "max_drawdown": {
+    "reported": -0.5154434768955769,
+    "rerun": -0.5154434768955769
+   },
+   "stress_total_return": {
+    "reported": 10.347721039085828,
+    "rerun": 10.347721039085828
+   },
+   "stress_sharpe": {
+    "reported": 0.8880449453923303,
+    "rerun": 0.8880449453923303
+   },
+   "stress_max_drawdown": {
+    "reported": -0.5411937747796928,
+    "rerun": -0.5411937747796928
+   },
+   "btc_total_return": {
+    "reported": 5.630981975718143,
+    "rerun": 5.630981975718143
+   },
+   "p_boot_raw": {
+    "reported": 0.01929903504824759,
+    "rerun": 0.01929903504824759
+   },
+   "dsr": {
+    "reported": 0.4272529314999974,
+    "rerun": 0.4272529314999974
+   },
+   "selected_params_identical": true,
+   "criteria_rerun": {
+    "c1_walk_forward": true,
+    "c2_beats_cash_and_btc": true,
+    "c3_stress_positive": true,
+    "c4_multiple_testing": false,
+    "c5_param_stability": false,
+    "c6_concentration": true,
+    "c7_no_leak": true,
+    "all_pass": false
+   },
+   "criteria_reported": {
+    "c1_walk_forward": true,
+    "c2_beats_cash_and_btc": true,
+    "c3_stress_positive": true,
+    "c4_multiple_testing": false,
+    "c5_param_stability": false,
+    "c6_concentration": true,
+    "c7_no_leak": true,
+    "all_pass": false
+   },
+   "n_trials_in_copy": 383,
+   "runtime_s": 172.0
+  },
+  "variants_evaluated": []
+ },
+ "A": {
+  "light_base": {
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 35,
+   "ret": 12.86578184976223,
+   "sharpe": 0.9445574801677306,
+   "mdd": -0.5154434768955769,
+   "btc_ret": 5.630981975718143,
+   "btc_sharpe": 0.6734299376635731,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": true,
+   "reported_ret": 12.86578184976223,
+   "selected_identical": true
+  },
+  "decomposition": {
+   "core_only_cBTC_rest_cash": {
+    "total_return": 30.361106025940845,
+    "cagr": 0.4845462504943463,
+    "max_drawdown": -0.3614230706573265,
+    "sharpe": 1.5397845354667279,
+    "n_trades": 75.0,
+    "avg_invested": 0.3683692087787095,
+    "days": 3183.0
+   },
+   "satellite_only_rest_cash": {
+    "total_return": -0.26065944408019126,
+    "cagr": -0.03403769284453084,
+    "max_drawdown": -0.6451399421973816,
+    "sharpe": -0.025252113277686634,
+    "n_trades": 653.0,
+    "avg_invested": 0.15722967125805296,
+    "days": 3183.0
+   },
+   "satellite_scaled_to_100pct": {
+    "total_return": -0.8337871559791377,
+    "cagr": -0.1859852249690811,
+    "max_drawdown": -0.9680889605594283,
+    "sharpe": 0.07277688006156664,
+    "n_trades": 653.0,
+    "avg_invested": 0.4811099686362521,
+    "days": 3183.0
+   },
+   "btc_timing_100pct_F50": {
+    "total_return": 69.8562008579549,
+    "cagr": 0.6299938391001778,
+    "max_drawdown": -0.5215336921103727,
+    "sharpe": 1.5077868170429527,
+    "n_trades": 75.0,
+    "avg_invested": 0.510678391959799,
+    "days": 3183.0
+   },
+   "core_sat": {
+    "total_return": 12.86578184976223,
+    "cagr": 0.35191284316503646,
+    "max_drawdown": -0.5154434768955769,
+    "sharpe": 0.9445574801677306,
+    "n_trades": 728.0,
+    "avg_invested": 0.500040352136288,
+    "days": 3183.0
+   },
+   "btc_hold": {
+    "total_return": 5.630981975718143,
+    "cagr": 0.24225777335862242,
+    "max_drawdown": -0.7412748915887621,
+    "sharpe": 0.6734299376635731,
+    "n_trades": 1.0,
+    "avg_invested": 0.9996859296482412,
+    "days": 3183.0
+   },
+   "satellite_100pct_yearly": {
+    "2018": -0.4324256323104566,
+    "2019": -0.4904128427002694,
+    "2020": 0.21123732955289953,
+    "2021": 12.310979272494434,
+    "2022": -0.46331966582653394,
+    "2023": -0.35113586028111365,
+    "2024": -0.06701463280656972,
+    "2025": -0.6616000773837716,
+    "2026": -0.6758025935666918
+   },
+   "satellite_100pct_top_trades": [
+    {
+     "market": "KRW-XEC",
+     "entry_time": "2021-08-09 00:00:00+00:00",
+     "exit_time": "2021-09-21 00:00:00+00:00",
+     "ret": "1.687760665349213",
+     "pnl_krw": "1177841.7481689376"
+    },
+    {
+     "market": "KRW-CHZ",
+     "entry_time": "2021-03-08 00:00:00+00:00",
+     "exit_time": "2021-04-22 00:00:00+00:00",
+     "ret": "1.2847208926914524",
+     "pnl_krw": "794780.7652899264"
+    },
+    {
+     "market": "KRW-MED",
+     "entry_time": "2021-03-22 00:00:00+00:00",
+     "exit_time": "2021-04-22 00:00:00+00:00",
+     "ret": "0.8932515546241737",
+     "pnl_krw": "676246.6302312904"
+    },
+    {
+     "market": "KRW-WAXP",
+     "entry_time": "2021-11-08 00:00:00+00:00",
+     "exit_time": "2021-11-19 00:00:00+00:00",
+     "ret": "0.6864890620429149",
+     "pnl_krw": "478788.1517471158"
+    },
+    {
+     "market": "KRW-SAND",
+     "entry_time": "2021-11-08 00:00:00+00:00",
+     "exit_time": "2021-11-19 00:00:00+00:00",
+     "ret": "0.6307617466318678",
+     "pnl_krw": "478612.94892532344"
+    },
+    {
+     "market": "KRW-META",
+     "entry_time": "2021-03-15 00:00:00+00:00",
+     "exit_time": "2021-04-22 00:00:00+00:00",
+     "ret": "0.6929337367743564",
+     "pnl_krw": "427916.1101212292"
+    },
+    {
+     "market": "KRW-PUNDIX",
+     "entry_time": "2021-02-08 00:00:00+00:00",
+     "exit_time": "2021-03-15 00:00:00+00:00",
+     "ret": "3.430037174025994",
+     "pnl_krw": "394083.02428541606"
+    },
+    {
+     "market": "KRW-DKA",
+     "entry_time": "2021-03-08 00:00:00+00:00",
+     "exit_time": "2021-03-22 00:00:00+00:00",
+     "ret": "1.8240226727091295",
+     "pnl_krw": "362492.79016817466"
+    }
+   ],
+   "satellite_100pct_pnl_by_market_top10": {
+    "KRW-XEC": 707206.5218234728,
+    "KRW-MED": 680284.9941387417,
+    "KRW-CHZ": 631248.4495532557,
+    "KRW-KNC": 490267.14846205607,
+    "KRW-GAS": 421428.0750261872,
+    "KRW-META": 419869.38486405864,
+    "KRW-CRO": 407491.86684671993,
+    "KRW-DKA": 362492.79016817466,
+    "KRW-WAXP": 330379.35812563624,
+    "KRW-HBAR": 288942.62604114535
+   },
+   "satellite_100pct_pnl_by_market_bottom5": {
+    "KRW-MLK": -506525.39603797975,
+    "KRW-MBL": -489679.9616724331,
+    "KRW-POLYX": -384364.9759139062,
+    "KRW-BTT": -314120.15804060467,
+    "KRW-XLM": -303601.1274105257
+   }
+  },
+  "year_removed": {
+   "ex_2018": {
+    "ret": 19.307954023337192,
+    "sharpe": 1.1147644728490873,
+    "btc_ret": 14.14008664595245,
+    "btc_sharpe": 0.9073297056523241
+   },
+   "ex_2019": {
+    "ret": 9.30259058437434,
+    "sharpe": 0.9622465146038804,
+    "btc_ret": 2.350592432388849,
+    "btc_sharpe": 0.5637899065597506
+   },
+   "ex_2020": {
+    "ret": 3.6066633774737786,
+    "sharpe": 0.6973782367526428,
+    "btc_ret": 0.7201398845942595,
+    "btc_sharpe": 0.3964978419557078
+   },
+   "ex_2021": {
+    "ret": 1.42050546845643,
+    "sharpe": 0.49050060703298126,
+    "btc_ret": 2.741721690369822,
+    "btc_sharpe": 0.5919277010557698
+   },
+   "ex_2022": {
+    "ret": 24.828280943580495,
+    "sharpe": 1.2134015194358907,
+    "btc_ret": 16.8629764461871,
+    "btc_sharpe": 0.9607787228038205
+   },
+   "ex_2023": {
+    "ret": 8.139702253724133,
+    "sharpe": 0.9118569192868955,
+    "btc_ret": 1.4501633576903639,
+    "btc_sharpe": 0.49012655435273883
+   },
+   "ex_2024": {
+    "ret": 6.833357741773381,
+    "sharpe": 0.8597300188935951,
+    "btc_ret": 1.7163993822126828,
+    "btc_sharpe": 0.5135502692208463
+   },
+   "ex_2025": {
+    "ret": 15.725929621906097,
+    "sharpe": 1.0768949601558488,
+    "btc_ret": 6.210371578881184,
+    "btc_sharpe": 0.7386993796869629
+   },
+   "ex_2026": {
+    "ret": 17.93581361975702,
+    "sharpe": 1.1140684548093933,
+    "btc_ret": 12.354801357150194,
+    "btc_sharpe": 0.8814058259286828
+   }
+  },
+  "subperiods": {
+   "2018-03-24..2019-12-31": {
+    "ret": -0.08108336591529364,
+    "sharpe": 0.08600462956460579,
+    "mdd": -0.4673745801278216,
+    "btc_ret": -0.13322628873454867,
+    "btc_sharpe": 0.17627384042683436,
+    "btc_mdd": -0.6655268022181153
+   },
+   "2020-01-01..2021-12-31": {
+    "ret": 16.242339019518685,
+    "sharpe": 2.99251536175836,
+    "mdd": -0.2488080736844397,
+    "btc_ret": 5.831568816169396,
+    "btc_sharpe": 1.764486782442033,
+    "btc_mdd": -0.5627105628220376
+   },
+   "2022-01-01..2023-12-31": {
+    "ret": -0.1855560965103642,
+    "sharpe": -0.09549766714384648,
+    "mdd": -0.4979211244194157,
+    "btc_ret": 0.004631586362355167,
+    "btc_sharpe": 0.23944939919222574,
+    "btc_mdd": -0.6363463696797034
+   },
+   "2024-01-01..2026-12-10": {
+    "ret": 0.07451106809470409,
+    "sharpe": 0.237659724465973,
+    "mdd": -0.4769040690078402,
+    "btc_ret": 0.1146662210633349,
+    "btc_sharpe": 0.29914623394136514,
+    "btc_mdd": -0.6665543140592435
+   },
+   "2025-08-06..2026-12-10": {
+    "ret": -0.3899082686750964,
+    "sharpe": -1.2017983040739595,
+    "mdd": -0.4291504741114964,
+    "btc_ret": -0.602570241607759,
+    "btc_sharpe": -1.461191268359014,
+    "btc_mdd": -0.6665543140592433
+   },
+   "2022-01-01..2026-12-10": {
+    "ret": -0.12487101135813328,
+    "sharpe": 0.09514011617863785,
+    "mdd": -0.4979211244194157,
+    "btc_ret": 0.11982889393138962,
+    "btc_sharpe": 0.2735426895656952,
+    "btc_mdd": -0.6665543140592436
+   }
+  },
+  "panel_markets_with_candle": {
+   "2017-10-01": 16,
+   "2018-03-24": 19,
+   "2019-01-01": 39,
+   "2020-01-01": 50,
+   "2021-01-01": 72,
+   "2022-01-01": 83,
+   "2023-01-01": 88,
+   "2024-01-01": 99,
+   "2025-01-01": 131,
+   "2026-12-10": 306
+  },
+  "panel_note": "panel = markets listed on Upbit TODAY only; 89 of them have back-to-listing history (ext_r2), the rest start at most ~1400 days ago. Coins delisted before today are absent.",
+  "survivorship_drag_on_altcoins": {
+   "0.00_per_year": {
+    "oos_span": [
+     "2018-03-24",
+     "2026-12-10"
+    ],
+    "n_windows": 35,
+    "ret": 12.86578184976223,
+    "sharpe": 0.9445574801677306,
+    "mdd": -0.5154434768955769,
+    "btc_ret": 5.630981975718143,
+    "btc_sharpe": 0.6734299376635731,
+    "btc_mdd": -0.7412748915887621,
+    "c2_like": true,
+    "chosen_same_as_base": true
+   },
+   "0.10_per_year": {
+    "oos_span": [
+     "2018-03-24",
+     "2026-12-10"
+    ],
+    "n_windows": 35,
+    "ret": 11.120109149346927,
+    "sharpe": 0.9067217594598559,
+    "mdd": -0.527883382606767,
+    "btc_ret": 5.630981975718143,
+    "btc_sharpe": 0.6734299376635731,
+    "btc_mdd": -0.7412748915887621,
+    "c2_like": true,
+    "chosen_same_as_base": true
+   },
+   "0.20_per_year": {
+    "oos_span": [
+     "2018-03-24",
+     "2026-12-10"
+    ],
+    "n_windows": 35,
+    "ret": 9.596111190131179,
+    "sharpe": 0.8689147015982914,
+    "mdd": -0.5399924989957955,
+    "btc_ret": 5.630981975718143,
+    "btc_sharpe": 0.6734299376635731,
+    "btc_mdd": -0.7412748915887621,
+    "c2_like": true,
+    "chosen_same_as_base": true
+   },
+   "0.30_per_year": {
+    "oos_span": [
+     "2018-03-24",
+     "2026-12-10"
+    ],
+    "n_windows": 35,
+    "ret": 8.26539419057272,
+    "sharpe": 0.8311366313703874,
+    "mdd": -0.5517796953549132,
+    "btc_ret": 5.630981975718143,
+    "btc_sharpe": 0.6734299376635731,
+    "btc_mdd": -0.7412748915887621,
+    "c2_like": true,
+    "chosen_same_as_base": true
+   },
+   "0.50_per_year": {
+    "oos_span": [
+     "2018-03-24",
+     "2026-12-10"
+    ],
+    "n_windows": 35,
+    "ret": 6.088140161197356,
+    "sharpe": 0.7556706395029423,
+    "mdd": -0.5744224563605076,
+    "btc_ret": 5.630981975718143,
+    "btc_sharpe": 0.6734299376635731,
+    "btc_mdd": -0.7412748915887621,
+    "c2_like": true,
+    "chosen_same_as_base": true
+   },
+   "0.75_per_year": {
+    "oos_span": [
+     "2018-03-24",
+     "2026-12-10"
+    ],
+    "n_windows": 35,
+    "ret": 4.076408517122407,
+    "sharpe": 0.6615137029843697,
+    "mdd": -0.6010656562703132,
+    "btc_ret": 5.630981975718143,
+    "btc_sharpe": 0.6734299376635731,
+    "btc_mdd": -0.7412748915887621,
+    "c2_like": false,
+    "chosen_same_as_base": true
+   },
+   "1.00_per_year": {
+    "oos_span": [
+     "2018-03-24",
+     "2026-12-10"
+    ],
+    "n_windows": 35,
+    "ret": 2.608640222795041,
+    "sharpe": 0.5655053762470484,
+    "mdd": -0.6291730800054214,
+    "btc_ret": 5.630981975718143,
+    "btc_sharpe": 0.6734299376635731,
+    "btc_mdd": -0.7412748915887621,
+    "c2_like": false,
+    "chosen_same_as_base": false
+   }
+  },
+  "runtime_s": 57.2,
+  "variants_evaluated": [
+   "light base (reproduction)",
+   "decomp core_only_cBTC_rest_cash",
+   "decomp satellite_only_rest_cash",
+   "decomp satellite_scaled_to_100pct",
+   "decomp btc_timing_100pct_F50",
+   "survivorship drag 0.0/yr on non-BTC holdings",
+   "survivorship drag 0.1/yr on non-BTC holdings",
+   "survivorship drag 0.2/yr on non-BTC holdings",
+   "survivorship drag 0.3/yr on non-BTC holdings",
+   "survivorship drag 0.5/yr on non-BTC holdings",
+   "survivorship drag 0.75/yr on non-BTC holdings",
+   "survivorship drag 1.0/yr on non-BTC holdings"
+  ]
+ },
+ "B": {
+  "delay1": {
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 35,
+   "ret": 4.549550346373606,
+   "sharpe": 0.6836455138172076,
+   "mdd": -0.5945236163054409,
+   "btc_ret": 5.630981975718143,
+   "btc_sharpe": 0.6734299376635731,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": true
+  },
+  "slip0.30": {
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 35,
+   "ret": 7.403330686091852,
+   "sharpe": 0.8032406532689006,
+   "mdd": -0.5772603946605861,
+   "btc_ret": 5.597909696928111,
+   "btc_sharpe": 0.6723662146885249,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": true
+  },
+  "slip0.15": {
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 35,
+   "ret": 10.347721039085828,
+   "sharpe": 0.8880449453923303,
+   "mdd": -0.5411937747796928,
+   "btc_ret": 5.617733250555326,
+   "btc_sharpe": 0.6730044736160037,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": true
+  },
+  "delay1_slip0.15": {
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 35,
+   "ret": 3.575898542996149,
+   "sharpe": 0.627971110131644,
+   "mdd": -0.6195491919864969,
+   "btc_ret": 5.617733250555326,
+   "btc_sharpe": 0.6730044736160037,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": false
+  },
+  "delay1_slip0.30": {
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 35,
+   "ret": 2.385484465326126,
+   "sharpe": 0.5448165352609456,
+   "mdd": -0.6542049129811045,
+   "btc_ret": 5.597909696928111,
+   "btc_sharpe": 0.6723662146885249,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": false
+  },
+  "first_test+30d": {
+   "oos_span": [
+    "2018-04-23",
+    "2026-12-10"
+   ],
+   "n_windows": 35,
+   "ret": 13.485050347821195,
+   "sharpe": 0.9626723534005154,
+   "mdd": -0.5131223070036839,
+   "btc_ret": 5.5100232965136104,
+   "btc_sharpe": 0.6738474898073518,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": true
+  },
+  "first_test+61d": {
+   "oos_span": [
+    "2018-05-24",
+    "2026-12-10"
+   ],
+   "n_windows": 34,
+   "ret": 12.646038519680108,
+   "sharpe": 0.9643636769156738,
+   "mdd": -0.5047760567167694,
+   "btc_ret": 6.5489967115127525,
+   "btc_sharpe": 0.7102192805152616,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": true
+  },
+  "first_test=2019-01-01": {
+   "oos_span": [
+    "2019-01-01",
+    "2026-12-10"
+   ],
+   "n_windows": 32,
+   "ret": 13.952659125373817,
+   "sharpe": 1.0260315455692985,
+   "mdd": -0.5238015910659156,
+   "btc_ret": 13.814553947616563,
+   "btc_sharpe": 0.9024254161908921,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": true
+  },
+  "first_test=2020-01-01": {
+   "oos_span": [
+    "2020-01-01",
+    "2026-12-10"
+   ],
+   "n_windows": 28,
+   "ret": 12.165734455435535,
+   "sharpe": 1.1135339909361863,
+   "mdd": -0.5250898461227456,
+   "btc_ret": 6.653591244262628,
+   "btc_sharpe": 0.8255646817717534,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": true
+  },
+  "first_test=2021-01-01": {
+   "oos_span": [
+    "2021-01-01",
+    "2026-12-10"
+   ],
+   "n_windows": 24,
+   "ret": 3.2117710874537027,
+   "sharpe": 0.8116479312324234,
+   "mdd": -0.531436037454033,
+   "btc_ret": 0.9670167929208797,
+   "btc_sharpe": 0.4774096736108955,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": true
+  },
+  "first_test=2022-01-01": {
+   "oos_span": [
+    "2022-01-01",
+    "2026-12-10"
+   ],
+   "n_windows": 20,
+   "ret": -0.19730285773985834,
+   "sharpe": 0.04656702887556101,
+   "mdd": -0.5177845111781516,
+   "btc_ret": 0.09686277004886135,
+   "btc_sharpe": 0.2641348393982516,
+   "btc_mdd": -0.6665543140592436,
+   "c2_like": false
+  },
+  "first_test=2023-01-01": {
+   "oos_span": [
+    "2023-01-01",
+    "2026-12-10"
+   ],
+   "n_windows": 16,
+   "ret": 0.46830294558144914,
+   "sharpe": 0.4469376774971691,
+   "mdd": -0.4964351945004454,
+   "btc_ret": 2.006664489179279,
+   "btc_sharpe": 0.8773496439670655,
+   "btc_mdd": -0.6665543140592436,
+   "c2_like": false
+  },
+  "test_days=30": {
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 106,
+   "ret": 10.793236728556026,
+   "sharpe": 0.9049489186312816,
+   "mdd": -0.5144504545711652,
+   "btc_ret": 5.630981975718143,
+   "btc_sharpe": 0.6734299376635731,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": true
+  },
+  "test_days=61": {
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 52,
+   "ret": 10.221803964984193,
+   "sharpe": 0.8914122655507751,
+   "mdd": -0.5179224133843873,
+   "btc_ret": 5.630981975718143,
+   "btc_sharpe": 0.6734299376635731,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": true
+  },
+  "test_days=182": {
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 18,
+   "ret": 20.336984074666006,
+   "sharpe": 1.065370455802427,
+   "mdd": -0.4567709868237504,
+   "btc_ret": 5.630981975718143,
+   "btc_sharpe": 0.6734299376635731,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": true
+  },
+  "train_days=180": {
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 35,
+   "ret": 7.0127785856385145,
+   "sharpe": 0.7972086484867136,
+   "mdd": -0.5318264302614255,
+   "btc_ret": 5.630981975718143,
+   "btc_sharpe": 0.6734299376635731,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": true
+  },
+  "train_days=730": {
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 35,
+   "ret": 11.901080810361519,
+   "sharpe": 0.939663816937451,
+   "mdd": -0.5135249330064362,
+   "btc_ret": 5.630981975718143,
+   "btc_sharpe": 0.6734299376635731,
+   "btc_mdd": -0.7412748915887621,
+   "c2_like": true
+  },
+  "ref_btc_timing_F50": {
+   "total_return": 69.8562008579549,
+   "cagr": 0.6299938391001778,
+   "max_drawdown": -0.5215336921103727,
+   "sharpe": 1.5077868170429527,
+   "n_trades": 75.0,
+   "avg_invested": 0.510678391959799,
+   "days": 3183.0
+  },
+  "ref_btc_timing_F50_delay1": {
+   "total_return": 23.603697514805585,
+   "cagr": 0.4438044264313261,
+   "max_drawdown": -0.5426146122208124,
+   "sharpe": 1.1622878270207946,
+   "n_trades": 75.0,
+   "avg_invested": 0.510678391959799,
+   "days": 3183.0
+  },
+  "runtime_s": 98.0,
+  "variants_evaluated": [
+   "WF delay1",
+   "WF slip0.30",
+   "WF slip0.15",
+   "WF delay1_slip0.15",
+   "WF delay1_slip0.30",
+   "WF first_test+30d",
+   "WF first_test+61d",
+   "WF first_test=2019-01-01",
+   "WF first_test=2020-01-01",
+   "WF first_test=2021-01-01",
+   "WF first_test=2022-01-01",
+   "WF first_test=2023-01-01",
+   "WF test_days=30",
+   "WF test_days=61",
+   "WF test_days=182",
+   "WF train_days=180",
+   "WF train_days=730"
+  ]
+ },
+ "C": {
+  "truncation_40cuts": {
+   "n_checks": 160,
+   "n_fail": 0,
+   "failures": [],
+   "cut_weekdays": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  "value_missing_where_close_present": 0,
+  "bootstrap_raw_p": {
+   "block5_seed12345": 0.00679966001699915,
+   "block5_seed999": 0.00519974001299935,
+   "block20_seed12345": 0.01929903504824759,
+   "block20_seed999": 0.017099145042747864,
+   "block60_seed12345": 0.03254837258137093,
+   "block60_seed999": 0.03274836258187091,
+   "vs_btc_hold_block20": 0.44757762111894406,
+   "vs_btc_timing_F50_block20": 0.9812009399530024
+  },
+  "multiple_testing": {
+   "registered (reported)": {
+    "N": 383,
+    "dsr": 0.4272529314999974,
+    "sr0_daily": 0.052660428566829884,
+    "p_adj_sidak": 0.9994265193040803,
+    "p_adj_sidak_most_favourable_block": 0.864216841128782,
+    "c4_pass": false
+   },
+   "+ r2 robustness copies": {
+    "N": 416,
+    "dsr": 0.4172719457197409,
+    "sr0_daily": 0.05310938225459307,
+    "p_adj_sidak": 0.9996985420857056,
+    "p_adj_sidak_most_favourable_block": 0.8856778769114351,
+    "c4_pass": false
+   },
+   "+ verify_r1 variants": {
+    "N": 785,
+    "dsr": 0.34494799193211034,
+    "sr0_daily": 0.05645594716778712,
+    "p_adj_sidak": 0.9999997728916735,
+    "p_adj_sidak_most_favourable_block": 0.9833016435393686,
+    "c4_pass": false
+   },
+   "+ this file": {
+    "N": 814,
+    "dsr": 0.3410629286529695,
+    "sr0_daily": 0.0566419652117836,
+    "p_adj_sidak": 0.9999998709391464,
+    "p_adj_sidak_most_favourable_block": 0.9856446250428652,
+    "c4_pass": false
+   },
+   "N=1 (no correction)": {
+    "N": 1,
+    "dsr": 0.9975096003547936,
+    "sr0_daily": 0.0,
+    "p_adj_sidak": 0.019299035048247593,
+    "p_adj_sidak_most_favourable_block": 0.005199740012999388,
+    "c4_pass": true
+   },
+   "N=5": {
+    "N": 5,
+    "dsr": 0.9460364490814421,
+    "sr0_daily": 0.021135186813126906,
+    "p_adj_sidak": 0.09284183656270928,
+    "p_adj_sidak_most_favourable_block": 0.025729729320802308,
+    "c4_pass": false
+   },
+   "N=12 (this grid only)": {
+    "N": 12,
+    "dsr": 0.8712156499830219,
+    "sr0_daily": 0.02950383757048183,
+    "p_adj_sidak": 0.20852130060026464,
+    "p_adj_sidak_most_favourable_block": 0.06064298886667441,
+    "c4_pass": false
+   }
+  },
+  "sr_daily": 0.049432617105732574,
+  "sr_annual": 0.9444088237524664,
+  "runtime_s": 24.8,
+  "variants_evaluated": []
+ }
+}

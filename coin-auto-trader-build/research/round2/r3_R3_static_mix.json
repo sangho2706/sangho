@@ -1,0 +1,936 @@
+{
+ "strategy": "R3_static_mix",
+ "family": "R3_static_mix",
+ "grid": [
+  "w=0.3",
+  "w=0.5",
+  "w=0.7"
+ ],
+ "config": {
+  "train_days": 365,
+  "min_train_days": 180,
+  "test_days": 91,
+  "first_test": null,
+  "select_metric": "sharpe",
+  "fee": 0.0005,
+  "slippage": 0.0005,
+  "stress_slippage": 0.0015,
+  "regimes": {
+   "2018_bear": [
+    "2018-01-01",
+    "2018-12-31"
+   ],
+   "2022_bear": [
+    "2022-01-01",
+    "2022-12-31"
+   ],
+   "2024_bull": [
+    "2024-01-01",
+    "2024-12-31"
+   ]
+  },
+  "regime_min_frac": 0.5,
+  "min_windows": 4,
+  "nb_factors": [
+   0.5,
+   0.75,
+   1.25,
+   1.5
+  ],
+  "nb_min_sharpe_ratio": 0.5,
+  "boot_B": 20000,
+  "boot_block": 20,
+  "boot_seed": 12345,
+  "alpha": 0.05,
+  "dsr_level": 0.95,
+  "crit4_rule": "both",
+  "leak_cuts": 8,
+  "leak_max_params": 12
+ },
+ "data_span": [
+  "2017-09-25",
+  "2026-12-10"
+ ],
+ "oos_span": [
+  "2018-03-24",
+  "2026-12-10"
+ ],
+ "windows": [
+  {
+   "train_start": "2017-09-25",
+   "train_end": "2018-03-23",
+   "test_start": "2018-03-24",
+   "test_end": "2018-06-22",
+   "params": "w=0.7",
+   "train_score": 1.9927345979140842,
+   "test_return": -0.1838514593796443
+  },
+  {
+   "train_start": "2017-09-25",
+   "train_end": "2018-06-22",
+   "test_start": "2018-06-23",
+   "test_end": "2018-09-21",
+   "params": "w=0.3",
+   "train_score": 1.2577539824187431,
+   "test_return": 0.03313357863703814
+  },
+  {
+   "train_start": "2017-09-25",
+   "train_end": "2018-09-21",
+   "test_start": "2018-09-22",
+   "test_end": "2018-12-21",
+   "params": "w=0.3",
+   "train_score": 1.1583497434334462,
+   "test_return": -0.13719151554973152
+  },
+  {
+   "train_start": "2017-12-22",
+   "train_end": "2018-12-21",
+   "test_start": "2018-12-22",
+   "test_end": "2019-03-22",
+   "params": "w=0.3",
+   "train_score": -1.3107104418192872,
+   "test_return": 0.013856879982371284
+  },
+  {
+   "train_start": "2018-03-23",
+   "train_end": "2019-03-22",
+   "test_start": "2019-03-23",
+   "test_end": "2019-06-21",
+   "params": "w=0.3",
+   "train_score": -1.0914252498477464,
+   "test_return": 0.39828432571871364
+  },
+  {
+   "train_start": "2018-06-22",
+   "train_end": "2019-06-21",
+   "test_start": "2019-06-22",
+   "test_end": "2019-09-20",
+   "params": "w=0.3",
+   "train_score": 1.4370470802887998,
+   "test_return": 0.005950672055308415
+  },
+  {
+   "train_start": "2018-09-21",
+   "train_end": "2019-09-20",
+   "test_start": "2019-09-21",
+   "test_end": "2019-12-20",
+   "params": "w=0.3",
+   "train_score": 1.1139499240812945,
+   "test_return": -0.09746570842794544
+  },
+  {
+   "train_start": "2018-12-21",
+   "train_end": "2019-12-20",
+   "test_start": "2019-12-21",
+   "test_end": "2020-03-20",
+   "params": "w=0.7",
+   "train_score": 1.3386647011812653,
+   "test_return": -0.030082439688208784
+  },
+  {
+   "train_start": "2019-03-22",
+   "train_end": "2020-03-20",
+   "test_start": "2020-03-21",
+   "test_end": "2020-06-19",
+   "params": "w=0.3",
+   "train_score": 1.1225398431823965,
+   "test_return": 0.12821926553422935
+  },
+  {
+   "train_start": "2019-06-21",
+   "train_end": "2020-06-19",
+   "test_start": "2020-06-20",
+   "test_end": "2020-09-18",
+   "params": "w=0.7",
+   "train_score": 0.24647004333468828,
+   "test_return": 0.09596735510646281
+  },
+  {
+   "train_start": "2019-09-20",
+   "train_end": "2020-09-18",
+   "test_start": "2020-09-19",
+   "test_end": "2020-12-18",
+   "params": "w=0.7",
+   "train_score": 0.4092907070373837,
+   "test_return": 0.6353839739638742
+  },
+  {
+   "train_start": "2019-12-20",
+   "train_end": "2020-12-18",
+   "test_start": "2020-12-19",
+   "test_end": "2021-03-19",
+   "params": "w=0.3",
+   "train_score": 2.154405478064675,
+   "test_return": 0.4135076271399818
+  },
+  {
+   "train_start": "2020-03-20",
+   "train_end": "2021-03-19",
+   "test_start": "2021-03-20",
+   "test_end": "2021-06-18",
+   "params": "w=0.7",
+   "train_score": 3.7542953957991285,
+   "test_return": -0.26047790277906147
+  },
+  {
+   "train_start": "2020-06-19",
+   "train_end": "2021-06-18",
+   "test_start": "2021-06-19",
+   "test_end": "2021-09-17",
+   "params": "w=0.3",
+   "train_score": 2.4139027739792467,
+   "test_return": 0.09755028411910693
+  },
+  {
+   "train_start": "2020-09-18",
+   "train_end": "2021-09-17",
+   "test_start": "2021-09-18",
+   "test_end": "2021-12-17",
+   "params": "w=0.5",
+   "train_score": 2.575096808966373,
+   "test_return": 0.011312935487310716
+  },
+  {
+   "train_start": "2020-12-18",
+   "train_end": "2021-12-17",
+   "test_start": "2021-12-18",
+   "test_end": "2022-03-18",
+   "params": "w=0.5",
+   "train_score": 1.5588447952495201,
+   "test_return": -0.058712015209158364
+  },
+  {
+   "train_start": "2021-03-19",
+   "train_end": "2022-03-18",
+   "test_start": "2022-03-19",
+   "test_end": "2022-06-17",
+   "params": "w=0.3",
+   "train_score": -0.13764304935918817,
+   "test_return": -0.1534326126024952
+  },
+  {
+   "train_start": "2021-06-18",
+   "train_end": "2022-06-17",
+   "test_start": "2022-06-18",
+   "test_end": "2022-09-16",
+   "params": "w=0.3",
+   "train_score": -0.4589730358325617,
+   "test_return": 0.018818855419827862
+  },
+  {
+   "train_start": "2021-09-17",
+   "train_end": "2022-09-16",
+   "test_start": "2022-09-17",
+   "test_end": "2022-12-16",
+   "params": "w=0.3",
+   "train_score": -0.9528795018072278,
+   "test_return": -0.06090462201360092
+  },
+  {
+   "train_start": "2021-12-17",
+   "train_end": "2022-12-16",
+   "test_start": "2022-12-17",
+   "test_end": "2023-03-17",
+   "params": "w=0.7",
+   "train_score": -1.5245536168472935,
+   "test_return": 0.4261893228775504
+  },
+  {
+   "train_start": "2022-03-18",
+   "train_end": "2023-03-17",
+   "test_start": "2023-03-18",
+   "test_end": "2023-06-16",
+   "params": "w=0.3",
+   "train_score": -0.26852899786454143,
+   "test_return": -0.0193649708862631
+  },
+  {
+   "train_start": "2022-06-17",
+   "train_end": "2023-06-16",
+   "test_start": "2023-06-17",
+   "test_end": "2023-09-15",
+   "params": "w=0.3",
+   "train_score": 0.8119213748155737,
+   "test_return": 0.014944711878633887
+  },
+  {
+   "train_start": "2022-09-16",
+   "train_end": "2023-09-15",
+   "test_start": "2023-09-16",
+   "test_end": "2023-12-15",
+   "params": "w=0.3",
+   "train_score": 0.9064485275425714,
+   "test_return": 0.16469400807261914
+  },
+  {
+   "train_start": "2022-12-16",
+   "train_end": "2023-12-15",
+   "test_start": "2023-12-16",
+   "test_end": "2024-03-15",
+   "params": "w=0.3",
+   "train_score": 2.7653020067032275,
+   "test_return": 0.2038499595234573
+  },
+  {
+   "train_start": "2023-03-17",
+   "train_end": "2024-03-15",
+   "test_start": "2024-03-16",
+   "test_end": "2024-06-14",
+   "params": "w=0.3",
+   "train_score": 2.8599423046035466,
+   "test_return": -0.016761737890290673
+  },
+  {
+   "train_start": "2023-06-16",
+   "train_end": "2024-06-14",
+   "test_start": "2024-06-15",
+   "test_end": "2024-09-13",
+   "params": "w=0.3",
+   "train_score": 2.655327076655088,
+   "test_return": -0.040660963451636056
+  },
+  {
+   "train_start": "2023-09-15",
+   "train_end": "2024-09-13",
+   "test_start": "2024-09-14",
+   "test_end": "2024-12-13",
+   "params": "w=0.3",
+   "train_score": 2.0784826194305395,
+   "test_return": 0.207687067642909
+  },
+  {
+   "train_start": "2023-12-15",
+   "train_end": "2024-12-13",
+   "test_start": "2024-12-14",
+   "test_end": "2025-03-14",
+   "params": "w=0.3",
+   "train_score": 2.2630967344771347,
+   "test_return": -0.03992513067311454
+  },
+  {
+   "train_start": "2024-03-15",
+   "train_end": "2025-03-14",
+   "test_start": "2025-03-15",
+   "test_end": "2025-06-13",
+   "params": "w=0.3",
+   "train_score": 0.7068209793781205,
+   "test_return": 0.0546401791792952
+  },
+  {
+   "train_start": "2024-06-14",
+   "train_end": "2025-06-13",
+   "test_start": "2025-06-14",
+   "test_end": "2025-09-12",
+   "params": "w=0.3",
+   "train_score": 1.2558515197819358,
+   "test_return": 0.02862793504212302
+  },
+  {
+   "train_start": "2024-09-13",
+   "train_end": "2025-09-12",
+   "test_start": "2025-09-13",
+   "test_end": "2025-12-12",
+   "params": "w=0.5",
+   "train_score": 1.9652308617630556,
+   "test_return": -0.077465587356774
+  },
+  {
+   "train_start": "2024-12-13",
+   "train_end": "2025-12-12",
+   "test_start": "2025-12-13",
+   "test_end": "2026-03-13",
+   "params": "w=0.3",
+   "train_score": -0.0035665097592282816,
+   "test_return": -0.06937028641228238
+  },
+  {
+   "train_start": "2025-03-14",
+   "train_end": "2026-03-13",
+   "test_start": "2026-03-14",
+   "test_end": "2026-06-12",
+   "params": "w=0.7",
+   "train_score": -0.2719995819249543,
+   "test_return": -0.056772007129072155
+  },
+  {
+   "train_start": "2025-06-13",
+   "train_end": "2026-06-12",
+   "test_start": "2026-06-13",
+   "test_end": "2026-09-11",
+   "params": "w=0.7",
+   "train_score": -0.9704261020870967,
+   "test_return": 0.0701439531092174
+  },
+  {
+   "train_start": "2025-09-12",
+   "train_end": "2026-09-11",
+   "test_start": "2026-09-12",
+   "test_end": "2026-12-10",
+   "params": "w=0.7",
+   "train_score": -0.9011165434926577,
+   "test_return": -0.28621933912313513
+  }
+ ],
+ "windows_stress": [
+  {
+   "train_start": "2017-09-25",
+   "train_end": "2018-03-23",
+   "test_start": "2018-03-24",
+   "test_end": "2018-06-22",
+   "params": "w=0.7",
+   "train_score": 1.9885414077745862
+  },
+  {
+   "train_start": "2017-09-25",
+   "train_end": "2018-06-22",
+   "test_start": "2018-06-23",
+   "test_end": "2018-09-21",
+   "params": "w=0.3",
+   "train_score": 1.2529099208126668
+  },
+  {
+   "train_start": "2017-09-25",
+   "train_end": "2018-09-21",
+   "test_start": "2018-09-22",
+   "test_end": "2018-12-21",
+   "params": "w=0.3",
+   "train_score": 1.153949971173998
+  },
+  {
+   "train_start": "2017-12-22",
+   "train_end": "2018-12-21",
+   "test_start": "2018-12-22",
+   "test_end": "2019-03-22",
+   "params": "w=0.3",
+   "train_score": -1.315821602741678
+  },
+  {
+   "train_start": "2018-03-23",
+   "train_end": "2019-03-22",
+   "test_start": "2019-03-23",
+   "test_end": "2019-06-21",
+   "params": "w=0.3",
+   "train_score": -1.097620468165901
+  },
+  {
+   "train_start": "2018-06-22",
+   "train_end": "2019-06-21",
+   "test_start": "2019-06-22",
+   "test_end": "2019-09-20",
+   "params": "w=0.3",
+   "train_score": 1.4312678945992632
+  },
+  {
+   "train_start": "2018-09-21",
+   "train_end": "2019-09-20",
+   "test_start": "2019-09-21",
+   "test_end": "2019-12-20",
+   "params": "w=0.3",
+   "train_score": 1.1090347659817585
+  },
+  {
+   "train_start": "2018-12-21",
+   "train_end": "2019-12-20",
+   "test_start": "2019-12-21",
+   "test_end": "2020-03-20",
+   "params": "w=0.7",
+   "train_score": 1.3348935044570003
+  },
+  {
+   "train_start": "2019-03-22",
+   "train_end": "2020-03-20",
+   "test_start": "2020-03-21",
+   "test_end": "2020-06-19",
+   "params": "w=0.3",
+   "train_score": 1.1183863321795908
+  },
+  {
+   "train_start": "2019-06-21",
+   "train_end": "2020-06-19",
+   "test_start": "2020-06-20",
+   "test_end": "2020-09-18",
+   "params": "w=0.7",
+   "train_score": 0.24304652714993732
+  },
+  {
+   "train_start": "2019-09-20",
+   "train_end": "2020-09-18",
+   "test_start": "2020-09-19",
+   "test_end": "2020-12-18",
+   "params": "w=0.7",
+   "train_score": 0.4054398101463913
+  },
+  {
+   "train_start": "2019-12-20",
+   "train_end": "2020-12-18",
+   "test_start": "2020-12-19",
+   "test_end": "2021-03-19",
+   "params": "w=0.3",
+   "train_score": 2.1486193099979647
+  },
+  {
+   "train_start": "2020-03-20",
+   "train_end": "2021-03-19",
+   "test_start": "2021-03-20",
+   "test_end": "2021-06-18",
+   "params": "w=0.7",
+   "train_score": 3.750038367773427
+  },
+  {
+   "train_start": "2020-06-19",
+   "train_end": "2021-06-18",
+   "test_start": "2021-06-19",
+   "test_end": "2021-09-17",
+   "params": "w=0.3",
+   "train_score": 2.4083563591807087
+  },
+  {
+   "train_start": "2020-09-18",
+   "train_end": "2021-09-17",
+   "test_start": "2021-09-18",
+   "test_end": "2021-12-17",
+   "params": "w=0.5",
+   "train_score": 2.5706455349755615
+  },
+  {
+   "train_start": "2020-12-18",
+   "train_end": "2021-12-17",
+   "test_start": "2021-12-18",
+   "test_end": "2022-03-18",
+   "params": "w=0.5",
+   "train_score": 1.5546892145366167
+  },
+  {
+   "train_start": "2021-03-19",
+   "train_end": "2022-03-18",
+   "test_start": "2022-03-19",
+   "test_end": "2022-06-17",
+   "params": "w=0.5",
+   "train_score": -0.14283688427598265
+  },
+  {
+   "train_start": "2021-06-18",
+   "train_end": "2022-06-17",
+   "test_start": "2022-06-18",
+   "test_end": "2022-09-16",
+   "params": "w=0.3",
+   "train_score": -0.4638816111120214
+  },
+  {
+   "train_start": "2021-09-17",
+   "train_end": "2022-09-16",
+   "test_start": "2022-09-17",
+   "test_end": "2022-12-16",
+   "params": "w=0.3",
+   "train_score": -0.9588685818676097
+  },
+  {
+   "train_start": "2021-12-17",
+   "train_end": "2022-12-16",
+   "test_start": "2022-12-17",
+   "test_end": "2023-03-17",
+   "params": "w=0.7",
+   "train_score": -1.52918128094154
+  },
+  {
+   "train_start": "2022-03-18",
+   "train_end": "2023-03-17",
+   "test_start": "2023-03-18",
+   "test_end": "2023-06-16",
+   "params": "w=0.3",
+   "train_score": -0.27580446993705976
+  },
+  {
+   "train_start": "2022-06-17",
+   "train_end": "2023-06-16",
+   "test_start": "2023-06-17",
+   "test_end": "2023-09-15",
+   "params": "w=0.3",
+   "train_score": 0.805390910787166
+  },
+  {
+   "train_start": "2022-09-16",
+   "train_end": "2023-09-15",
+   "test_start": "2023-09-16",
+   "test_end": "2023-12-15",
+   "params": "w=0.3",
+   "train_score": 0.8991437378753536
+  },
+  {
+   "train_start": "2022-12-16",
+   "train_end": "2023-12-15",
+   "test_start": "2023-12-16",
+   "test_end": "2024-03-15",
+   "params": "w=0.3",
+   "train_score": 2.75701565429004
+  },
+  {
+   "train_start": "2023-03-17",
+   "train_end": "2024-03-15",
+   "test_start": "2024-03-16",
+   "test_end": "2024-06-14",
+   "params": "w=0.3",
+   "train_score": 2.8516741426056567
+  },
+  {
+   "train_start": "2023-06-16",
+   "train_end": "2024-06-14",
+   "test_start": "2024-06-15",
+   "test_end": "2024-09-13",
+   "params": "w=0.3",
+   "train_score": 2.647486604949355
+  },
+  {
+   "train_start": "2023-09-15",
+   "train_end": "2024-09-13",
+   "test_start": "2024-09-14",
+   "test_end": "2024-12-13",
+   "params": "w=0.3",
+   "train_score": 2.0717075490375185
+  },
+  {
+   "train_start": "2023-12-15",
+   "train_end": "2024-12-13",
+   "test_start": "2024-12-14",
+   "test_end": "2025-03-14",
+   "params": "w=0.3",
+   "train_score": 2.2562403671242484
+  },
+  {
+   "train_start": "2024-03-15",
+   "train_end": "2025-03-14",
+   "test_start": "2025-03-15",
+   "test_end": "2025-06-13",
+   "params": "w=0.3",
+   "train_score": 0.7003900943902692
+  },
+  {
+   "train_start": "2024-06-14",
+   "train_end": "2025-06-13",
+   "test_start": "2025-06-14",
+   "test_end": "2025-09-12",
+   "params": "w=0.3",
+   "train_score": 1.2494890626218862
+  },
+  {
+   "train_start": "2024-09-13",
+   "train_end": "2025-09-12",
+   "test_start": "2025-09-13",
+   "test_end": "2025-12-12",
+   "params": "w=0.5",
+   "train_score": 1.9586667334448804
+  },
+  {
+   "train_start": "2024-12-13",
+   "train_end": "2025-12-12",
+   "test_start": "2025-12-13",
+   "test_end": "2026-03-13",
+   "params": "w=0.3",
+   "train_score": -0.011217152329023067
+  },
+  {
+   "train_start": "2025-03-14",
+   "train_end": "2026-03-13",
+   "test_start": "2026-03-14",
+   "test_end": "2026-06-12",
+   "params": "w=0.7",
+   "train_score": -0.27829496211957927
+  },
+  {
+   "train_start": "2025-06-13",
+   "train_end": "2026-06-12",
+   "test_start": "2026-06-13",
+   "test_end": "2026-09-11",
+   "params": "w=0.7",
+   "train_score": -0.9767197793246563
+  },
+  {
+   "train_start": "2025-09-12",
+   "train_end": "2026-09-11",
+   "test_start": "2026-09-12",
+   "test_end": "2026-12-10",
+   "params": "w=0.7",
+   "train_score": -0.9073113813150576
+  }
+ ],
+ "oos": {
+  "total_return": 1.3729888745514303,
+  "cagr": 0.10416961958038784,
+  "max_drawdown": -0.46697923134154273,
+  "sharpe": 0.5203824624959932,
+  "n_trades": 1.0,
+  "avg_invested": 0.4218863742830456,
+  "days": 3183.0
+ },
+ "oos_stress": {
+  "total_return": 1.0534150473341404,
+  "cagr": 0.086006030690708,
+  "max_drawdown": -0.535453599044976,
+  "sharpe": 0.45237913939525554,
+  "n_trades": 1.0,
+  "avg_invested": 0.4277316873601948,
+  "days": 3183.0
+ },
+ "btc_hold": {
+  "total_return": 5.630981975718143,
+  "cagr": 0.24225777335862242,
+  "max_drawdown": -0.7412748915887621,
+  "sharpe": 0.6734299376635731,
+  "n_trades": 1.0,
+  "avg_invested": 0.9996859296482412,
+  "days": 3183.0
+ },
+ "btc_hold_stress": {
+  "total_return": 5.617733250555326,
+  "cagr": 0.24197290211297995,
+  "max_drawdown": -0.7412748915887621,
+  "sharpe": 0.6730044736160037,
+  "n_trades": 1.0,
+  "avg_invested": 0.9996859296482412,
+  "days": 3183.0
+ },
+ "cash": {
+  "total_return": 0.0,
+  "sharpe": 0.0,
+  "max_drawdown": 0.0
+ },
+ "oos_yearly": {
+  "2018": -0.2787919330190626,
+  "2019": 0.29772005920757216,
+  "2020": 1.15601399964339,
+  "2021": 0.04534492799812262,
+  "2022": -0.2582114498352741,
+  "2023": 0.7071170984879824,
+  "2024": 0.36341129956007645,
+  "2025": -0.04345193374633449,
+  "2026": -0.3188138788741124
+ },
+ "btc_yearly": {
+  "2018": -0.5620248330949349,
+  "2019": 0.9790476190476189,
+  "2020": 2.854908565928778,
+  "2021": 0.7721740215966542,
+  "2022": -0.6287862778247393,
+  "2023": 1.7063428056359409,
+  "2024": 1.441092432555612,
+  "2025": -0.0803550270363429,
+  "2026": -0.5034758063123208
+ },
+ "fixed_param_oos": [
+  {
+   "params": "w=0.3",
+   "total_return": 1.6014123100617499,
+   "cagr": 0.11586778838353151,
+   "max_drawdown": -0.3040560335745811,
+   "sharpe": 0.7481843982914689,
+   "n_trades": 1.0,
+   "avg_invested": 0.30291339980155063,
+   "days": 3183.0,
+   "sr_daily": 0.03915560349977528
+  },
+  {
+   "params": "w=0.5",
+   "total_return": 3.068535128398082,
+   "cagr": 0.17458728566202297,
+   "max_drawdown": -0.4637067457341213,
+   "sharpe": 0.7272187629965331,
+   "n_trades": 1.0,
+   "avg_invested": 0.5025394224135895,
+   "days": 3183.0,
+   "sr_daily": 0.03805838505264486
+  },
+  {
+   "params": "w=0.7",
+   "total_return": 4.505346044925458,
+   "cagr": 0.21603766575876748,
+   "max_drawdown": -0.5936136089919958,
+   "sharpe": 0.7056314191733802,
+   "n_trades": 1.0,
+   "avg_invested": 0.7013172468860758,
+   "days": 3183.0,
+   "sr_daily": 0.036928629980586276
+  }
+ ],
+ "neighbors": [
+  {
+   "param": "w",
+   "factor": 0.5,
+   "label": "selected w x0.5",
+   "total_return": 0.7099509245627478,
+   "cagr": 0.06344890707257234,
+   "max_drawdown": -0.25540943160103224,
+   "sharpe": 0.5520707315507832,
+   "n_trades": 1.0,
+   "avg_invested": 0.21166659221676604,
+   "days": 3183.0,
+   "ok": true
+  },
+  {
+   "param": "w",
+   "factor": 0.75,
+   "label": "selected w x0.75",
+   "total_return": 1.067338616899066,
+   "cagr": 0.08684793422218773,
+   "max_drawdown": -0.3666012282733313,
+   "sharpe": 0.5361140057675831,
+   "n_trades": 1.0,
+   "avg_invested": 0.3168648069189014,
+   "days": 3183.0,
+   "ok": true
+  },
+  {
+   "param": "w",
+   "factor": 1.25,
+   "label": "selected w x1.25",
+   "total_return": 1.5846383604428236,
+   "cagr": 0.11504034557483722,
+   "max_drawdown": -0.5568464290954814,
+   "sharpe": 0.5050572442924829,
+   "n_trades": 1.0,
+   "avg_invested": 0.5269199833202302,
+   "days": 3183.0,
+   "ok": true
+  },
+  {
+   "param": "w",
+   "factor": 1.5,
+   "label": "selected w x1.5",
+   "total_return": 1.7617492090641904,
+   "cagr": 0.12354725673295386,
+   "max_drawdown": -0.6209635465318667,
+   "sharpe": 0.5039926525748107,
+   "n_trades": 1.0,
+   "avg_invested": 0.6192212222733772,
+   "days": 3183.0,
+   "ok": true
+  }
+ ],
+ "concentration": {
+  "total": 1.3729888745514303,
+  "best_trade": {
+   "entry": "2018-03-25",
+   "exit": "2026-12-10",
+   "market": "KRW-BTC",
+   "ret": 0.16850299358803866,
+   "portfolio_contrib": 1.3729888745514285
+  },
+  "total_ex_best_trade": 6.661338147750939e-16,
+  "best_month": "2023-01",
+  "best_month_ret": 0.2649372532672909,
+  "total_ex_best_month": 0.8759735855846438
+ },
+ "leak_test": {
+  "n_checks": 24,
+  "n_fail": 0,
+  "failures": [],
+  "passed": true
+ },
+ "stats": {
+  "n_trials": 428,
+  "sr": 0.0272337834768848,
+  "sr0": 0.053263108223432255,
+  "dsr": 0.075142172813086,
+  "T": 3184,
+  "skew": -1.3083135007857893,
+  "kurt": 36.10566370348263,
+  "var_used": 0.000314070351758794,
+  "sr_annual": 0.520300702767191,
+  "sr_var_across_grid": 1.2399409831224078e-06,
+  "boot_B": 20000,
+  "p_boot_raw": 0.11909404529773511,
+  "p_boot_adj": 1.0,
+  "p_boot_vs_btc_raw": 0.9590020498975051,
+  "p_boot_vs_btc_adj": 1.0
+ },
+ "criteria": {
+  "c1_walk_forward": true,
+  "c2_beats_cash_and_btc": false,
+  "c3_stress_positive": true,
+  "c4_multiple_testing": false,
+  "c5_param_stability": true,
+  "c6_concentration": true,
+  "c7_no_leak": true,
+  "all_pass": false
+ },
+ "criteria_detail": {
+  "c1": {
+   "n_windows": 35,
+   "regime_coverage": {
+    "2018_bear": 0.7753424657534247,
+    "2022_bear": 1.0,
+    "2024_bull": 1.0
+   }
+  },
+  "c2": {
+   "oos_return": 1.3729888745514303,
+   "oos_sharpe": 0.5203824624959932,
+   "oos_maxdd": -0.46697923134154273,
+   "btc_return": 5.630981975718143,
+   "btc_sharpe": 0.6734299376635731,
+   "btc_maxdd": -0.7412748915887621
+  },
+  "c3": {
+   "stress_return": 1.0534150473341404,
+   "stress_selected": [
+    "w=0.7",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.7",
+    "w=0.3",
+    "w=0.7",
+    "w=0.7",
+    "w=0.3",
+    "w=0.7",
+    "w=0.3",
+    "w=0.5",
+    "w=0.5",
+    "w=0.5",
+    "w=0.3",
+    "w=0.3",
+    "w=0.7",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.5",
+    "w=0.3",
+    "w=0.7",
+    "w=0.7",
+    "w=0.7"
+   ]
+  },
+  "c4": {
+   "rule": "both",
+   "dsr": 0.075142172813086,
+   "dsr_pass": false,
+   "p_boot_adj": 1.0,
+   "boot_pass": false,
+   "n_trials": 428
+  },
+  "c5": {
+   "n_neighbors": 4,
+   "n_ok": 4,
+   "applicable": true
+  },
+  "c6": {
+   "ex_best_trade": 6.661338147750939e-16,
+   "ex_best_month": 0.8759735855846438
+  },
+  "c7": {
+   "n_checks": 24,
+   "n_fail": 0
+  }
+ },
+ "runtime_s": 3.2
+}

@@ -1,0 +1,2098 @@
+{
+ "description": "Round 3 (last round): loss-minimisation style rules (static cash buffer, cash floor + trend, DCA-style staged entry with trend filter, parameter-free trend-length ensembles), walk-forward with pre-registered defaults; criterion 4 judged at the final trial count.",
+ "data_span": [
+  "2017-09-25",
+  "2026-12-10"
+ ],
+ "trials_before_round3": 383,
+ "trials_total": 428,
+ "baselines_round2": {
+  "E_fixed50": {
+   "oos": {
+    "total_return": 69.8562008579549,
+    "cagr": 0.6299938391001778,
+    "max_drawdown": -0.5215336921103727,
+    "sharpe": 1.5077868170429527,
+    "n_trades": 75.0,
+    "avg_invested": 0.510678391959799,
+    "days": 3183.0
+   },
+   "oos_stress": {
+    "total_return": 59.98648734729894,
+    "cagr": 0.6021964394023314,
+    "max_drawdown": -0.5361390814008968,
+    "sharpe": 1.4610812353296367,
+    "n_trades": 75.0,
+    "avg_invested": 0.510678391959799,
+    "days": 3183.0
+   },
+   "oos_yearly": {
+    "2018": -0.18438184604315744,
+    "2019": 0.9342251254823577,
+    "2020": 3.0217103289995766,
+    "2021": 2.2253511531345302,
+    "2022": -0.442340594146417,
+    "2023": 1.332946068933579,
+    "2024": 1.2541967448088007,
+    "2025": 0.18030075328162343,
+    "2026": 0.00031765547785034265
+   },
+   "n_trials_then": 193,
+   "dsr_then": 0.960059587542147,
+   "p_boot_raw": 0.00044997750112494374,
+   "criteria_then": {
+    "c1_walk_forward": true,
+    "c2_beats_cash_and_btc": true,
+    "c3_stress_positive": true,
+    "c4_multiple_testing": false,
+    "c5_param_stability": true,
+    "c6_concentration": true,
+    "c7_no_leak": true,
+    "all_pass": false
+   }
+  },
+  "E_grid": {
+   "oos": {
+    "total_return": 58.8201729873148,
+    "cagr": 0.5986527186278912,
+    "max_drawdown": -0.4292216610098296,
+    "sharpe": 1.4256286643064673,
+    "n_trades": 97.0,
+    "avg_invested": 0.539572864321608,
+    "days": 3183.0
+   },
+   "oos_stress": {
+    "total_return": 53.094868894923565,
+    "cagr": 0.5803160165626353,
+    "max_drawdown": -0.42092240568493544,
+    "sharpe": 1.3955987598961017,
+    "n_trades": 87.0,
+    "avg_invested": 0.5348618090452262,
+    "days": 3183.0
+   },
+   "oos_yearly": {
+    "2018": -0.0004087866056613487,
+    "2019": 1.5016033604131747,
+    "2020": 2.017168382797667,
+    "2021": 1.8245706652746514,
+    "2022": -0.31747446070625673,
+    "2023": 0.8072975089490979,
+    "2024": 1.2855851321317546,
+    "2025": 0.06363457885926982,
+    "2026": -0.0639126342852856
+   },
+   "n_trials_then": 199,
+   "dsr_then": 0.9319959659425763,
+   "p_boot_raw": 0.00034998250087495624,
+   "criteria_then": {
+    "c1_walk_forward": true,
+    "c2_beats_cash_and_btc": true,
+    "c3_stress_positive": true,
+    "c4_multiple_testing": false,
+    "c5_param_stability": true,
+    "c6_concentration": true,
+    "c7_no_leak": true,
+    "all_pass": false
+   }
+  }
+ },
+ "strategies": [
+  {
+   "name": "R3_static_mix",
+   "rule": "KRW-BTC 비중 w 고정, 나머지 현금, 매달 첫 봉에 w로 재조정(타이밍 없음). w in {0.3,0.5,0.7}",
+   "grid": [
+    "w=0.3",
+    "w=0.5",
+    "w=0.7"
+   ],
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 35,
+   "oos": {
+    "total_return": 1.3729888745514303,
+    "cagr": 0.10416961958038784,
+    "max_drawdown": -0.46697923134154273,
+    "sharpe": 0.5203824624959932,
+    "n_trades": 1.0,
+    "avg_invested": 0.4218863742830456,
+    "days": 3183.0
+   },
+   "oos_stress": {
+    "total_return": 1.0534150473341404,
+    "cagr": 0.086006030690708,
+    "max_drawdown": -0.535453599044976,
+    "sharpe": 0.45237913939525554,
+    "n_trades": 1.0,
+    "avg_invested": 0.4277316873601948,
+    "days": 3183.0
+   },
+   "btc_hold": {
+    "total_return": 5.630981975718143,
+    "cagr": 0.24225777335862242,
+    "max_drawdown": -0.7412748915887621,
+    "sharpe": 0.6734299376635731,
+    "n_trades": 1.0,
+    "avg_invested": 0.9996859296482412,
+    "days": 3183.0
+   },
+   "oos_yearly": {
+    "2018": -0.2787919330190626,
+    "2019": 0.29772005920757216,
+    "2020": 1.15601399964339,
+    "2021": 0.04534492799812262,
+    "2022": -0.2582114498352741,
+    "2023": 0.7071170984879824,
+    "2024": 0.36341129956007645,
+    "2025": -0.04345193374633449,
+    "2026": -0.3188138788741124
+   },
+   "btc_yearly": {
+    "2018": -0.5620248330949349,
+    "2019": 0.9790476190476189,
+    "2020": 2.854908565928778,
+    "2021": 0.7721740215966542,
+    "2022": -0.6287862778247393,
+    "2023": 1.7063428056359409,
+    "2024": 1.441092432555612,
+    "2025": -0.0803550270363429,
+    "2026": -0.5034758063123208
+   },
+   "selected_params": [
+    "w=0.7",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.7",
+    "w=0.3",
+    "w=0.7",
+    "w=0.7",
+    "w=0.3",
+    "w=0.7",
+    "w=0.3",
+    "w=0.5",
+    "w=0.5",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.7",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.3",
+    "w=0.5",
+    "w=0.3",
+    "w=0.7",
+    "w=0.7",
+    "w=0.7"
+   ],
+   "stats": {
+    "n_trials": 428,
+    "dsr": 0.075142172813086,
+    "sr": 0.0272337834768848,
+    "sr0": 0.053263108223432255,
+    "sr_annual": 0.520300702767191,
+    "sr_var_across_grid": 1.2399409831224078e-06,
+    "p_boot_raw": 0.11909404529773511,
+    "p_boot_adj": 1.0,
+    "p_boot_vs_btc_raw": 0.9590020498975051,
+    "p_boot_vs_btc_adj": 1.0,
+    "boot_B": 20000
+   },
+   "c4_break_even": {
+    "dsr_breakeven_N": 0,
+    "sidak_breakeven_N": 0,
+    "note": "largest trial count at which each half of criterion 4 would still pass; Sidak break-even uses the raw p at this run's resample count"
+   },
+   "loss_view": {
+    "cagr": 0.10413525575671678,
+    "max_drawdown": -0.46697923134154273,
+    "calmar": 0.22299761695516082,
+    "worst_year": -0.3188138788741124,
+    "worst_year_label": 2026,
+    "n_negative_years": 4,
+    "n_years": 9,
+    "worst_month": -0.24805000058786886,
+    "longest_underwater_days": 1049
+   },
+   "recent_periods": {
+    "2022-01-01": {
+     "strategy": 0.12497511476586443,
+     "btc": 0.1198288939313894,
+     "strategy_sharpe": 0.22084277761975082,
+     "strategy_maxdd": -0.4375913589286293,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2023-08-28": {
+     "strategy": 0.03361200941564868,
+     "btc": 0.7961799873735949,
+     "strategy_sharpe": 0.14574433796687755,
+     "strategy_maxdd": -0.4375913589286293,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2025-08-06": {
+     "strategy": -0.37988942090935796,
+     "btc": -0.6025702416077601,
+     "strategy_sharpe": -1.4417024377677632,
+     "strategy_maxdd": -0.4375913589286293,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2026-01-01": {
+     "strategy": -0.3188138788741124,
+     "btc": -0.5034758063123208,
+     "strategy_sharpe": -1.4499069411669954,
+     "strategy_maxdd": -0.3751638862301675,
+     "btc_maxdd": -0.5824634214969049
+    }
+   },
+   "robustness_not_in_criteria": {
+    "delay1": {
+     "oos_return": 1.0915449613300199,
+     "sharpe": 0.48775686824998277,
+     "maxdd": -0.46422938042845696,
+     "stress_return": 1.0127738827778923,
+     "btc_sharpe": 0.6734299376635731,
+     "btc_maxdd": -0.7412748915887621,
+     "n_trials": 436,
+     "dsr": 0.060010079901641755,
+     "p_boot_raw": 0.13544322783860807,
+     "p_boot_adj": 1.0,
+     "criteria": {
+      "c1_walk_forward": true,
+      "c2_beats_cash_and_btc": false,
+      "c3_stress_positive": true,
+      "c4_multiple_testing": false,
+      "c5_param_stability": true,
+      "c6_concentration": true,
+      "c7_no_leak": true,
+      "all_pass": false
+     }
+    },
+    "slip030": {
+     "oos_return": 0.7491306976024681,
+     "sharpe": 0.3784045282978246,
+     "maxdd": -0.6000285657921844,
+     "stress_return": 1.0534150473341404,
+     "btc_sharpe": 0.6723662146885249,
+     "btc_maxdd": -0.7412748915887621,
+     "n_trials": 436,
+     "dsr": 0.03109663305670407,
+     "p_boot_raw": 0.19869006549672516,
+     "p_boot_adj": 1.0,
+     "criteria": {
+      "c1_walk_forward": true,
+      "c2_beats_cash_and_btc": false,
+      "c3_stress_positive": true,
+      "c4_multiple_testing": false,
+      "c5_param_stability": true,
+      "c6_concentration": false,
+      "c7_no_leak": true,
+      "all_pass": false
+     }
+    }
+   },
+   "neighbors": [
+    {
+     "label": "selected w x0.5",
+     "total_return": 0.7099509245627478,
+     "sharpe": 0.5520707315507832,
+     "ok": true
+    },
+    {
+     "label": "selected w x0.75",
+     "total_return": 1.067338616899066,
+     "sharpe": 0.5361140057675831,
+     "ok": true
+    },
+    {
+     "label": "selected w x1.25",
+     "total_return": 1.5846383604428236,
+     "sharpe": 0.5050572442924829,
+     "ok": true
+    },
+    {
+     "label": "selected w x1.5",
+     "total_return": 1.7617492090641904,
+     "sharpe": 0.5039926525748107,
+     "ok": true
+    }
+   ],
+   "concentration": {
+    "total": 1.3729888745514303,
+    "best_trade": {
+     "entry": "2018-03-25",
+     "exit": "2026-12-10",
+     "market": "KRW-BTC",
+     "ret": 0.16850299358803866,
+     "portfolio_contrib": 1.3729888745514285
+    },
+    "total_ex_best_trade": 6.661338147750939e-16,
+    "best_month": "2023-01",
+    "best_month_ret": 0.2649372532672909,
+    "total_ex_best_month": 0.8759735855846438
+   },
+   "leak": {
+    "n_checks": 24,
+    "n_fail": 0
+   },
+   "fixed_param_oos": [
+    {
+     "params": "w=0.3",
+     "total_return": 1.6014123100617499,
+     "cagr": 0.11586778838353151,
+     "max_drawdown": -0.3040560335745811,
+     "sharpe": 0.7481843982914689,
+     "n_trades": 1.0,
+     "avg_invested": 0.30291339980155063,
+     "days": 3183.0,
+     "sr_daily": 0.03915560349977528
+    },
+    {
+     "params": "w=0.5",
+     "total_return": 3.068535128398082,
+     "cagr": 0.17458728566202297,
+     "max_drawdown": -0.4637067457341213,
+     "sharpe": 0.7272187629965331,
+     "n_trades": 1.0,
+     "avg_invested": 0.5025394224135895,
+     "days": 3183.0,
+     "sr_daily": 0.03805838505264486
+    },
+    {
+     "params": "w=0.7",
+     "total_return": 4.505346044925458,
+     "cagr": 0.21603766575876748,
+     "max_drawdown": -0.5936136089919958,
+     "sharpe": 0.7056314191733802,
+     "n_trades": 1.0,
+     "avg_invested": 0.7013172468860758,
+     "days": 3183.0,
+     "sr_daily": 0.036928629980586276
+    }
+   ],
+   "criteria": {
+    "c1_walk_forward": true,
+    "c2_beats_cash_and_btc": false,
+    "c3_stress_positive": true,
+    "c4_multiple_testing": false,
+    "c5_param_stability": true,
+    "c6_concentration": true,
+    "c7_no_leak": true,
+    "all_pass": false
+   },
+   "criteria_detail": {
+    "c1": {
+     "n_windows": 35,
+     "regime_coverage": {
+      "2018_bear": 0.7753424657534247,
+      "2022_bear": 1.0,
+      "2024_bull": 1.0
+     }
+    },
+    "c2": {
+     "oos_return": 1.3729888745514303,
+     "oos_sharpe": 0.5203824624959932,
+     "oos_maxdd": -0.46697923134154273,
+     "btc_return": 5.630981975718143,
+     "btc_sharpe": 0.6734299376635731,
+     "btc_maxdd": -0.7412748915887621
+    },
+    "c3": {
+     "stress_return": 1.0534150473341404,
+     "stress_selected": [
+      "w=0.7",
+      "w=0.3",
+      "w=0.3",
+      "w=0.3",
+      "w=0.3",
+      "w=0.3",
+      "w=0.3",
+      "w=0.7",
+      "w=0.3",
+      "w=0.7",
+      "w=0.7",
+      "w=0.3",
+      "w=0.7",
+      "w=0.3",
+      "w=0.5",
+      "w=0.5",
+      "w=0.5",
+      "w=0.3",
+      "w=0.3",
+      "w=0.7",
+      "w=0.3",
+      "w=0.3",
+      "w=0.3",
+      "w=0.3",
+      "w=0.3",
+      "w=0.3",
+      "w=0.3",
+      "w=0.3",
+      "w=0.3",
+      "w=0.3",
+      "w=0.5",
+      "w=0.3",
+      "w=0.7",
+      "w=0.7",
+      "w=0.7"
+     ]
+    },
+    "c4": {
+     "rule": "both",
+     "dsr": 0.075142172813086,
+     "dsr_pass": false,
+     "p_boot_adj": 1.0,
+     "boot_pass": false,
+     "n_trials": 428
+    },
+    "c5": {
+     "n_neighbors": 4,
+     "n_ok": 4,
+     "applicable": true
+    },
+    "c6": {
+     "ex_best_trade": 6.661338147750939e-16,
+     "ex_best_month": 0.8759735855846438
+    },
+    "c7": {
+     "n_checks": 24,
+     "n_fail": 0
+    }
+   },
+   "criteria_passed": [
+    1,
+    3,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "name": "R3_cash_floor",
+   "rule": "KRW-BTC 최소 b 상시 보유 + BTC 종가 > SMA(50)일 때만 나머지 1-b 추가, 매달 첫 봉 재조정. b in {0.2,0.35,0.5}",
+   "grid": [
+    "N=50,b=0.2",
+    "N=50,b=0.35",
+    "N=50,b=0.5"
+   ],
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 35,
+   "oos": {
+    "total_return": 40.64729837112101,
+    "cagr": 0.5336305984705756,
+    "max_drawdown": -0.5708855413872569,
+    "sharpe": 1.3034621764197851,
+    "n_trades": 1.0,
+    "avg_invested": 0.6313327584342131,
+    "days": 3183.0
+   },
+   "oos_stress": {
+    "total_return": 35.25010965663507,
+    "cagr": 0.5094149277586613,
+    "max_drawdown": -0.5934312449572081,
+    "sharpe": 1.2583981910601676,
+    "n_trades": 1.0,
+    "avg_invested": 0.6396080573144541,
+    "days": 3183.0
+   },
+   "btc_hold": {
+    "total_return": 5.630981975718143,
+    "cagr": 0.24225777335862242,
+    "max_drawdown": -0.7412748915887621,
+    "sharpe": 0.6734299376635731,
+    "n_trades": 1.0,
+    "avg_invested": 0.9996859296482412,
+    "days": 3183.0
+   },
+   "oos_yearly": {
+    "2018": -0.32747476760199734,
+    "2019": 0.9595422030454903,
+    "2020": 3.011121333261772,
+    "2021": 1.5834723545806981,
+    "2022": -0.4805909455853479,
+    "2023": 1.5571228315662036,
+    "2024": 1.2962713552767862,
+    "2025": 0.13034069920587266,
+    "2026": -0.11537271071626143
+   },
+   "btc_yearly": {
+    "2018": -0.5620248330949349,
+    "2019": 0.9790476190476189,
+    "2020": 2.854908565928778,
+    "2021": 0.7721740215966542,
+    "2022": -0.6287862778247393,
+    "2023": 1.7063428056359409,
+    "2024": 1.441092432555612,
+    "2025": -0.0803550270363429,
+    "2026": -0.5034758063123208
+   },
+   "selected_params": [
+    "N=50,b=0.35",
+    "N=50,b=0.2",
+    "N=50,b=0.35",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.5",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.5",
+    "N=50,b=0.2",
+    "N=50,b=0.5",
+    "N=50,b=0.2",
+    "N=50,b=0.35",
+    "N=50,b=0.2",
+    "N=50,b=0.5",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2",
+    "N=50,b=0.2"
+   ],
+   "stats": {
+    "n_trials": 428,
+    "dsr": 0.8063273922912233,
+    "sr": 0.06821556724526635,
+    "sr0": 0.053263108223432255,
+    "sr_annual": 1.3032565823070341,
+    "sr_var_across_grid": 4.873404010425805e-05,
+    "p_boot_raw": 0.001799910004499775,
+    "p_boot_adj": 0.5374754330112933,
+    "p_boot_vs_btc_raw": 0.08084595770211489,
+    "p_boot_vs_btc_adj": 0.9999999999999998,
+    "boot_B": 20000
+   },
+   "c4_break_even": {
+    "dsr_breakeven_N": 45,
+    "sidak_breakeven_N": 28,
+    "note": "largest trial count at which each half of criterion 4 would still pass; Sidak break-even uses the raw p at this run's resample count"
+   },
+   "loss_view": {
+    "cagr": 0.5334246328694789,
+    "max_drawdown": -0.5708855413872569,
+    "calmar": 0.9343810522390397,
+    "worst_year": -0.4805909455853479,
+    "worst_year_label": 2022,
+    "n_negative_years": 3,
+    "n_years": 9,
+    "worst_month": -0.19841573253116973,
+    "longest_underwater_days": 753
+   },
+   "recent_periods": {
+    "2022-01-01": {
+     "strategy": 2.049678175784716,
+     "btc": 0.1198288939313894,
+     "strategy_sharpe": 0.9150120518285703,
+     "strategy_maxdd": -0.4825254156954346,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2023-08-28": {
+     "strategy": 2.615663924639935,
+     "btc": 0.7961799873735949,
+     "strategy_sharpe": 1.4742530758703138,
+     "strategy_maxdd": -0.25463694132463144,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2025-08-06": {
+     "strategy": -0.1752472611746122,
+     "btc": -0.6025702416077601,
+     "strategy_sharpe": -0.5854664207813385,
+     "strategy_maxdd": -0.25417885704763155,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2026-01-01": {
+     "strategy": -0.11537271071626143,
+     "btc": -0.5034758063123208,
+     "strategy_sharpe": -0.464040364293099,
+     "strategy_maxdd": -0.19067719364132873,
+     "btc_maxdd": -0.5824634214969049
+    }
+   },
+   "robustness_not_in_criteria": {
+    "delay1": {
+     "oos_return": 18.8288518135654,
+     "sharpe": 1.0617946809733771,
+     "maxdd": -0.5852333609218081,
+     "stress_return": 16.947514428183307,
+     "btc_sharpe": 0.6734299376635731,
+     "btc_maxdd": -0.7412748915887621,
+     "n_trials": 440,
+     "dsr": 0.5489163566975566,
+     "p_boot_raw": 0.009949502524873756,
+     "p_boot_adj": 0.9877190380621793,
+     "criteria": {
+      "c1_walk_forward": true,
+      "c2_beats_cash_and_btc": true,
+      "c3_stress_positive": true,
+      "c4_multiple_testing": false,
+      "c5_param_stability": true,
+      "c6_concentration": true,
+      "c7_no_leak": true,
+      "all_pass": false
+     }
+    },
+    "slip030": {
+     "oos_return": 29.05801324694509,
+     "sharpe": 1.2013904058121483,
+     "maxdd": -0.6070615424635155,
+     "stress_return": 35.25010965663507,
+     "btc_sharpe": 0.6723662146885249,
+     "btc_maxdd": -0.7412748915887621,
+     "n_trials": 440,
+     "dsr": 0.7074328264897642,
+     "p_boot_raw": 0.004199790010499475,
+     "p_boot_adj": 0.8430454357997218,
+     "criteria": {
+      "c1_walk_forward": true,
+      "c2_beats_cash_and_btc": true,
+      "c3_stress_positive": true,
+      "c4_multiple_testing": false,
+      "c5_param_stability": true,
+      "c6_concentration": false,
+      "c7_no_leak": true,
+      "all_pass": false
+     }
+    }
+   },
+   "neighbors": [
+    {
+     "label": "selected N x0.5",
+     "total_return": 34.263765038352126,
+     "sharpe": 1.246593078720682,
+     "ok": true
+    },
+    {
+     "label": "selected N x0.75",
+     "total_return": 65.77701430352893,
+     "sharpe": 1.4395327111596603,
+     "ok": true
+    },
+    {
+     "label": "selected N x1.25",
+     "total_return": 36.326972210271144,
+     "sharpe": 1.2577733006465084,
+     "ok": true
+    },
+    {
+     "label": "selected N x1.5",
+     "total_return": 30.46427664275525,
+     "sharpe": 1.203879940141144,
+     "ok": true
+    },
+    {
+     "label": "selected b x0.5",
+     "total_return": 54.18106537953258,
+     "sharpe": 1.418822510428202,
+     "ok": true
+    },
+    {
+     "label": "selected b x0.75",
+     "total_return": 47.13666084968114,
+     "sharpe": 1.363975472440508,
+     "ok": true
+    },
+    {
+     "label": "selected b x1.25",
+     "total_return": 34.72036677659317,
+     "sharpe": 1.2384324864567402,
+     "ok": true
+    },
+    {
+     "label": "selected b x1.5",
+     "total_return": 29.354292108268137,
+     "sharpe": 1.1700984925793008,
+     "ok": true
+    }
+   ],
+   "concentration": {
+    "total": 40.64729837112101,
+    "best_trade": {
+     "entry": "2018-03-25",
+     "exit": "2026-12-10",
+     "market": "KRW-BTC",
+     "ret": 0.03564960924301541,
+     "portfolio_contrib": 40.64729837112069
+    },
+    "total_ex_best_trade": 7.771561172376096e-15,
+    "best_month": "2019-05",
+    "best_month_ret": 0.6974006866110838,
+    "total_ex_best_month": 23.535926431296083
+   },
+   "leak": {
+    "n_checks": 24,
+    "n_fail": 0
+   },
+   "fixed_param_oos": [
+    {
+     "params": "N=50,b=0.2",
+     "total_return": 48.797074829518294,
+     "cagr": 0.5653852504389083,
+     "max_drawdown": -0.5636767763402768,
+     "sharpe": 1.3773060938437158,
+     "n_trades": 1.0,
+     "avg_invested": 0.6045803684830675,
+     "days": 3183.0,
+     "sr_daily": 0.07208011874620804
+    },
+    {
+     "params": "N=50,b=0.35",
+     "total_return": 35.86150600624648,
+     "cagr": 0.5123126582195516,
+     "max_drawdown": -0.5965632133808538,
+     "sharpe": 1.2502579064066048,
+     "n_trades": 1.0,
+     "avg_invested": 0.676093557578521,
+     "days": 3183.0,
+     "sr_daily": 0.06543117155090998
+    },
+    {
+     "params": "N=50,b=0.5",
+     "total_return": 25.399909180161693,
+     "cagr": 0.4555179251349655,
+     "max_drawdown": -0.6300896763425039,
+     "sharpe": 1.1106199559360062,
+     "n_trades": 1.0,
+     "avg_invested": 0.7486493531122623,
+     "days": 3183.0,
+     "sr_daily": 0.05812334783290903
+    }
+   ],
+   "criteria": {
+    "c1_walk_forward": true,
+    "c2_beats_cash_and_btc": true,
+    "c3_stress_positive": true,
+    "c4_multiple_testing": false,
+    "c5_param_stability": true,
+    "c6_concentration": true,
+    "c7_no_leak": true,
+    "all_pass": false
+   },
+   "criteria_detail": {
+    "c1": {
+     "n_windows": 35,
+     "regime_coverage": {
+      "2018_bear": 0.7753424657534247,
+      "2022_bear": 1.0,
+      "2024_bull": 1.0
+     }
+    },
+    "c2": {
+     "oos_return": 40.64729837112101,
+     "oos_sharpe": 1.3034621764197851,
+     "oos_maxdd": -0.5708855413872569,
+     "btc_return": 5.630981975718143,
+     "btc_sharpe": 0.6734299376635731,
+     "btc_maxdd": -0.7412748915887621
+    },
+    "c3": {
+     "stress_return": 35.25010965663507,
+     "stress_selected": [
+      "N=50,b=0.35",
+      "N=50,b=0.2",
+      "N=50,b=0.35",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.5",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.5",
+      "N=50,b=0.5",
+      "N=50,b=0.2",
+      "N=50,b=0.5",
+      "N=50,b=0.2",
+      "N=50,b=0.35",
+      "N=50,b=0.35",
+      "N=50,b=0.5",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2",
+      "N=50,b=0.2"
+     ]
+    },
+    "c4": {
+     "rule": "both",
+     "dsr": 0.8063273922912233,
+     "dsr_pass": false,
+     "p_boot_adj": 0.5374754330112933,
+     "boot_pass": false,
+     "n_trials": 428
+    },
+    "c5": {
+     "n_neighbors": 8,
+     "n_ok": 8,
+     "applicable": true
+    },
+    "c6": {
+     "ex_best_trade": 7.771561172376096e-15,
+     "ex_best_month": 23.535926431296083
+    },
+    "c7": {
+     "n_checks": 24,
+     "n_fail": 0
+    }
+   },
+   "criteria_passed": [
+    1,
+    2,
+    3,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "name": "R3_dca_trend",
+   "rule": "매주 일요일 BTC 종가 > SMA(50)이면 1/K씩 BTC 적립(최대 100%). exit: SMA 아래로 내려가면 전량 매도 / pause: SMA 아래에선 매수만 멈추고 보유 유지. K in {4,13,26}주 x mode in {exit,pause}",
+   "grid": [
+    "K=4,N=50,mode=exit",
+    "K=13,N=50,mode=exit",
+    "K=26,N=50,mode=exit",
+    "K=4,N=50,mode=pause",
+    "K=13,N=50,mode=pause",
+    "K=26,N=50,mode=pause"
+   ],
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 35,
+   "oos": {
+    "total_return": 18.65918925395677,
+    "cagr": 0.4071336805302894,
+    "max_drawdown": -0.6234870639916683,
+    "sharpe": 1.0638134235015606,
+    "n_trades": 33.0,
+    "avg_invested": 0.5992389001014635,
+    "days": 3183.0
+   },
+   "oos_stress": {
+    "total_return": 9.852647698625958,
+    "cagr": 0.3144577545494667,
+    "max_drawdown": -0.721217298906937,
+    "sharpe": 0.8801519228761138,
+    "n_trades": 33.0,
+    "avg_invested": 0.6172076077937476,
+    "days": 3183.0
+   },
+   "btc_hold": {
+    "total_return": 5.630981975718143,
+    "cagr": 0.24225777335862242,
+    "max_drawdown": -0.7412748915887621,
+    "sharpe": 0.6734299376635731,
+    "n_trades": 1.0,
+    "avg_invested": 0.9996859296482412,
+    "days": 3183.0
+   },
+   "oos_yearly": {
+    "2018": -0.17719230084856286,
+    "2019": 1.3319568106164308,
+    "2020": 2.173624182906399,
+    "2021": 0.5158181573552587,
+    "2022": -0.37360046666664093,
+    "2023": 1.7063428056359409,
+    "2024": 1.1228068717319992,
+    "2025": -0.23605190488519856,
+    "2026": -0.22529638445513966
+   },
+   "btc_yearly": {
+    "2018": -0.5620248330949349,
+    "2019": 0.9790476190476189,
+    "2020": 2.854908565928778,
+    "2021": 0.7721740215966542,
+    "2022": -0.6287862778247393,
+    "2023": 1.7063428056359409,
+    "2024": 1.441092432555612,
+    "2025": -0.0803550270363429,
+    "2026": -0.5034758063123208
+   },
+   "selected_params": [
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=exit",
+    "K=26,N=50,mode=exit",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=pause",
+    "K=4,N=50,mode=exit",
+    "K=4,N=50,mode=exit"
+   ],
+   "stats": {
+    "n_trials": 428,
+    "dsr": 0.5548457078596627,
+    "sr": 0.055673770331060565,
+    "sr0": 0.053263108223432255,
+    "sr_annual": 1.0636458887005689,
+    "sr_var_across_grid": 0.0002100977701026826,
+    "p_boot_raw": 0.008099595020248988,
+    "p_boot_adj": 0.9692154419202825,
+    "p_boot_vs_btc_raw": 0.3304334783260837,
+    "p_boot_vs_btc_adj": 1.0,
+    "boot_B": 20000
+   },
+   "c4_break_even": {
+    "dsr_breakeven_N": 8,
+    "sidak_breakeven_N": 6,
+    "note": "largest trial count at which each half of criterion 4 would still pass; Sidak break-even uses the raw p at this run's resample count"
+   },
+   "loss_view": {
+    "cagr": 0.4069827422564418,
+    "max_drawdown": -0.6234870639916683,
+    "calmar": 0.6527525040389296,
+    "worst_year": -0.37360046666664093,
+    "worst_year_label": 2022,
+    "n_negative_years": 4,
+    "n_years": 9,
+    "worst_month": -0.355878067089595,
+    "longest_underwater_days": 964
+   },
+   "recent_periods": {
+    "2022-01-01": {
+     "strategy": 1.129826136305879,
+     "btc": 0.1198288939313894,
+     "strategy_sharpe": 0.6182982343437722,
+     "strategy_maxdd": -0.5101196149242382,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2023-08-28": {
+     "strategy": 1.0244867224708876,
+     "btc": 0.7961799873735949,
+     "strategy_sharpe": 0.7816395060192975,
+     "strategy_maxdd": -0.5101196149242382,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2025-08-06": {
+     "strategy": -0.39408500575949346,
+     "btc": -0.6025702416077601,
+     "strategy_sharpe": -0.9870017212413962,
+     "strategy_maxdd": -0.48006022099757883,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2026-01-01": {
+     "strategy": -0.22529638445513966,
+     "btc": -0.5034758063123208,
+     "strategy_sharpe": -0.6323903040776454,
+     "strategy_maxdd": -0.3489378165447383,
+     "btc_maxdd": -0.5824634214969049
+    }
+   },
+   "robustness_not_in_criteria": {
+    "delay1": {
+     "oos_return": 5.063636871411726,
+     "sharpe": 0.704448302788244,
+     "maxdd": -0.8150223583689192,
+     "stress_return": 4.8590504428901635,
+     "btc_sharpe": 0.6734299376635731,
+     "btc_maxdd": -0.7412748915887621,
+     "n_trials": 443,
+     "dsr": 0.17372624678517395,
+     "p_boot_raw": 0.06434678266086696,
+     "p_boot_adj": 0.9999999999998401,
+     "criteria": {
+      "c1_walk_forward": true,
+      "c2_beats_cash_and_btc": false,
+      "c3_stress_positive": true,
+      "c4_multiple_testing": false,
+      "c5_param_stability": true,
+      "c6_concentration": true,
+      "c7_no_leak": true,
+      "all_pass": false
+     }
+    },
+    "slip030": {
+     "oos_return": 9.178838580699383,
+     "sharpe": 0.8617688075636445,
+     "maxdd": -0.726579937627865,
+     "stress_return": 9.852647698625958,
+     "btc_sharpe": 0.6723662146885249,
+     "btc_maxdd": -0.7412748915887621,
+     "n_trials": 443,
+     "dsr": 0.31724638269658967,
+     "p_boot_raw": 0.03009849507524624,
+     "p_boot_adj": 0.9999986807062495,
+     "criteria": {
+      "c1_walk_forward": true,
+      "c2_beats_cash_and_btc": true,
+      "c3_stress_positive": true,
+      "c4_multiple_testing": false,
+      "c5_param_stability": true,
+      "c6_concentration": true,
+      "c7_no_leak": true,
+      "all_pass": false
+     }
+    }
+   },
+   "neighbors": [
+    {
+     "label": "selected K x0.5",
+     "total_return": 23.0654583340254,
+     "sharpe": 1.1001956339802403,
+     "ok": true
+    },
+    {
+     "label": "selected K x0.75",
+     "total_return": 19.423818172265474,
+     "sharpe": 1.0653390973628813,
+     "ok": true
+    },
+    {
+     "label": "selected K x1.25",
+     "total_return": 18.449269332540453,
+     "sharpe": 1.0680641613898225,
+     "ok": true
+    },
+    {
+     "label": "selected K x1.5",
+     "total_return": 17.410417219904897,
+     "sharpe": 1.0580188404461541,
+     "ok": true
+    },
+    {
+     "label": "selected N x0.5",
+     "total_return": 11.371111613476872,
+     "sharpe": 0.9728508774193743,
+     "ok": true
+    },
+    {
+     "label": "selected N x0.75",
+     "total_return": 18.976657277047003,
+     "sharpe": 1.0856642202812434,
+     "ok": true
+    },
+    {
+     "label": "selected N x1.25",
+     "total_return": 18.383709633296522,
+     "sharpe": 1.053711717506526,
+     "ok": true
+    },
+    {
+     "label": "selected N x1.5",
+     "total_return": 18.945503567118497,
+     "sharpe": 1.0587014667669625,
+     "ok": true
+    }
+   ],
+   "concentration": {
+    "total": 18.65918925395677,
+    "best_trade": {
+     "entry": "2022-09-18",
+     "exit": "2024-09-15",
+     "market": "KRW-BTC",
+     "ret": 1.852384923564856,
+     "portfolio_contrib": 1.8523849235648557
+    },
+    "total_ex_best_trade": 5.892193648740471,
+    "best_month": "2019-05",
+    "best_month_ret": 0.697400686611084,
+    "total_ex_best_month": 10.581937847101374
+   },
+   "leak": {
+    "n_checks": 48,
+    "n_fail": 0
+   },
+   "fixed_param_oos": [
+    {
+     "params": "K=4,N=50,mode=exit",
+     "total_return": 23.468618106145556,
+     "cagr": 0.44289323168507466,
+     "max_drawdown": -0.3401408307202689,
+     "sharpe": 1.3287491016933723,
+     "n_trades": 49.0,
+     "avg_invested": 0.34634906140480404,
+     "days": 3183.0,
+     "sr_daily": 0.06953893464799021
+    },
+    {
+     "params": "K=13,N=50,mode=exit",
+     "total_return": 7.798328897671912,
+     "cagr": 0.28320478177914477,
+     "max_drawdown": -0.31051879875863175,
+     "sharpe": 1.1555846974457877,
+     "n_trades": 49.0,
+     "avg_invested": 0.18746982095640932,
+     "days": 3183.0,
+     "sr_daily": 0.060476536564562644
+    },
+    {
+     "params": "K=26,N=50,mode=exit",
+     "total_return": 2.593134280840079,
+     "cagr": 0.15796939416454014,
+     "max_drawdown": -0.23476901719769294,
+     "sharpe": 1.007151051623223,
+     "n_trades": 49.0,
+     "avg_invested": 0.10647528040288255,
+     "days": 3183.0,
+     "sr_daily": 0.05270839597410983
+    },
+    {
+     "params": "K=4,N=50,mode=pause",
+     "total_return": 5.630981975718143,
+     "cagr": 0.24225777335862242,
+     "max_drawdown": -0.7412748915887621,
+     "sharpe": 0.6734299376635731,
+     "n_trades": 1.0,
+     "avg_invested": 0.9996859296482412,
+     "days": 3183.0,
+     "sr_daily": 0.03524339305957593
+    },
+    {
+     "params": "K=13,N=50,mode=pause",
+     "total_return": 5.536582223784723,
+     "cagr": 0.2402169105784835,
+     "max_drawdown": -0.7412748915887621,
+     "sharpe": 0.6712389644244141,
+     "n_trades": 1.0,
+     "avg_invested": 0.9955684774804359,
+     "days": 3183.0,
+     "sr_daily": 0.03512873035045479
+    },
+    {
+     "params": "K=26,N=50,mode=pause",
+     "total_return": 7.842786233573438,
+     "cagr": 0.2839466487233877,
+     "max_drawdown": -0.7412748915887621,
+     "sharpe": 0.7431234192099377,
+     "n_trades": 1.0,
+     "avg_invested": 0.9521714611270101,
+     "days": 3183.0,
+     "sr_daily": 0.03889074152701105
+    }
+   ],
+   "criteria": {
+    "c1_walk_forward": true,
+    "c2_beats_cash_and_btc": true,
+    "c3_stress_positive": true,
+    "c4_multiple_testing": false,
+    "c5_param_stability": true,
+    "c6_concentration": true,
+    "c7_no_leak": true,
+    "all_pass": false
+   },
+   "criteria_detail": {
+    "c1": {
+     "n_windows": 35,
+     "regime_coverage": {
+      "2018_bear": 0.7753424657534247,
+      "2022_bear": 1.0,
+      "2024_bull": 1.0
+     }
+    },
+    "c2": {
+     "oos_return": 18.65918925395677,
+     "oos_sharpe": 1.0638134235015606,
+     "oos_maxdd": -0.6234870639916683,
+     "btc_return": 5.630981975718143,
+     "btc_sharpe": 0.6734299376635731,
+     "btc_maxdd": -0.7412748915887621
+    },
+    "c3": {
+     "stress_return": 9.852647698625958,
+     "stress_selected": [
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=exit",
+      "K=26,N=50,mode=exit",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=pause",
+      "K=4,N=50,mode=exit",
+      "K=4,N=50,mode=pause"
+     ]
+    },
+    "c4": {
+     "rule": "both",
+     "dsr": 0.5548457078596627,
+     "dsr_pass": false,
+     "p_boot_adj": 0.9692154419202825,
+     "boot_pass": false,
+     "n_trials": 428
+    },
+    "c5": {
+     "n_neighbors": 8,
+     "n_ok": 8,
+     "applicable": true
+    },
+    "c6": {
+     "ex_best_trade": 5.892193648740471,
+     "ex_best_month": 10.581937847101374
+    },
+    "c7": {
+     "n_checks": 48,
+     "n_fail": 0
+    }
+   },
+   "criteria_passed": [
+    1,
+    2,
+    3,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "name": "R3_btc_ens",
+   "rule": "BTC 비중 = BTC 종가가 SMA(20), SMA(50), SMA(100), SMA(200) 중 몇 개 위에 있는지의 비율(0/0.25/.../1). 격자 없음",
+   "grid": [
+    "s=1.0"
+   ],
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 35,
+   "oos": {
+    "total_return": 45.17239001097501,
+    "cagr": 0.5518778808675522,
+    "max_drawdown": -0.4500900144022192,
+    "sharpe": 1.4521202802019915,
+    "n_trades": 89.0,
+    "avg_invested": 0.5230386252898027,
+    "days": 3183.0
+   },
+   "oos_stress": {
+    "total_return": 38.732207100354245,
+    "cagr": 0.5253742131899619,
+    "max_drawdown": -0.4639358549979359,
+    "sharpe": 1.401491720084572,
+    "n_trades": 89.0,
+    "avg_invested": 0.523039363754317,
+    "days": 3183.0
+   },
+   "btc_hold": {
+    "total_return": 5.630981975718143,
+    "cagr": 0.24225777335862242,
+    "max_drawdown": -0.7412748915887621,
+    "sharpe": 0.6734299376635731,
+    "n_trades": 1.0,
+    "avg_invested": 0.9996859296482412,
+    "days": 3183.0
+   },
+   "oos_yearly": {
+    "2018": -0.08454786394220537,
+    "2019": 1.1786118353725827,
+    "2020": 2.4106054433341098,
+    "2021": 1.1976974305907877,
+    "2022": -0.3069036101457162,
+    "2023": 1.0369138012926422,
+    "2024": 1.1560299905657634,
+    "2025": 0.024440160950018885,
+    "2026": -0.009487883851084677
+   },
+   "btc_yearly": {
+    "2018": -0.5620248330949349,
+    "2019": 0.9790476190476189,
+    "2020": 2.854908565928778,
+    "2021": 0.7721740215966542,
+    "2022": -0.6287862778247393,
+    "2023": 1.7063428056359409,
+    "2024": 1.441092432555612,
+    "2025": -0.0803550270363429,
+    "2026": -0.5034758063123208
+   },
+   "selected_params": [
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0"
+   ],
+   "stats": {
+    "n_trials": 428,
+    "dsr": 0.9089932217756714,
+    "sr": 0.07599544731788925,
+    "sr0": 0.053263108223432255,
+    "sr_annual": 1.4518909823956547,
+    "sr_var_across_grid": 0.0,
+    "p_boot_raw": 0.0004999750012499375,
+    "p_boot_adj": 0.19268617926218168,
+    "p_boot_vs_btc_raw": 0.13609319534023298,
+    "p_boot_vs_btc_adj": 1.0,
+    "boot_B": 20000
+   },
+   "c4_break_even": {
+    "dsr_breakeven_N": 167,
+    "sidak_breakeven_N": 102,
+    "note": "largest trial count at which each half of criterion 4 would still pass; Sidak break-even uses the raw p at this run's resample count"
+   },
+   "loss_view": {
+    "cagr": 0.551663700563555,
+    "max_drawdown": -0.4500900144022192,
+    "calmar": 1.225674160525955,
+    "worst_year": -0.3069036101457162,
+    "worst_year_label": 2022,
+    "n_negative_years": 3,
+    "n_years": 9,
+    "worst_month": -0.15495792309794076,
+    "longest_underwater_days": 771
+   },
+   "recent_periods": {
+    "2022-01-01": {
+     "strategy": 2.088641291416346,
+     "btc": 0.1198288939313894,
+     "strategy_sharpe": 1.020845316537886,
+     "strategy_maxdd": -0.3171029997377992,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2023-08-28": {
+     "strategy": 2.145316311592819,
+     "btc": 0.7961799873735949,
+     "strategy_sharpe": 1.4278165909951948,
+     "strategy_maxdd": -0.25815158542502226,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2025-08-06": {
+     "strategy": -0.06511582776236202,
+     "btc": -0.6025702416077601,
+     "strategy_sharpe": -0.2350980838130307,
+     "strategy_maxdd": -0.16227739975999866,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2026-01-01": {
+     "strategy": -0.009487883851084677,
+     "btc": -0.5034758063123208,
+     "strategy_sharpe": 0.017900625946167682,
+     "strategy_maxdd": -0.12370618099420816,
+     "btc_maxdd": -0.5824634214969049
+    }
+   },
+   "robustness_not_in_criteria": {
+    "delay1": {
+     "oos_return": 32.14571520569185,
+     "sharpe": 1.3305392690006808,
+     "maxdd": -0.4748507625247055,
+     "stress_return": 27.50467016938461,
+     "btc_sharpe": 0.6734299376635731,
+     "btc_maxdd": -0.7412748915887621,
+     "n_trials": 433,
+     "dsr": 0.8275735356845375,
+     "p_boot_raw": 0.001399930003499825,
+     "p_boot_adj": 0.45479553279409024,
+     "criteria": {
+      "c1_walk_forward": true,
+      "c2_beats_cash_and_btc": true,
+      "c3_stress_positive": true,
+      "c4_multiple_testing": false,
+      "c5_param_stability": true,
+      "c6_concentration": true,
+      "c7_no_leak": true,
+      "all_pass": false
+     }
+    },
+    "slip030": {
+     "oos_return": 30.72389918993447,
+     "sharpe": 1.3256141003575084,
+     "maxdd": -0.48403175478444693,
+     "stress_return": 38.732207100354245,
+     "btc_sharpe": 0.6723662146885249,
+     "btc_maxdd": -0.7412748915887621,
+     "n_trials": 433,
+     "dsr": 0.8263431932212729,
+     "p_boot_raw": 0.0015499225038748063,
+     "p_boot_adj": 0.48912844039640546,
+     "criteria": {
+      "c1_walk_forward": true,
+      "c2_beats_cash_and_btc": true,
+      "c3_stress_positive": true,
+      "c4_multiple_testing": false,
+      "c5_param_stability": true,
+      "c6_concentration": true,
+      "c7_no_leak": true,
+      "all_pass": false
+     }
+    }
+   },
+   "neighbors": [
+    {
+     "label": "s=0.5",
+     "total_return": 55.328923153351205,
+     "sharpe": 1.5188164051516435,
+     "ok": true
+    },
+    {
+     "label": "s=0.75",
+     "total_return": 59.677181946377225,
+     "sharpe": 1.5350533010660194,
+     "ok": true
+    },
+    {
+     "label": "s=1.25",
+     "total_return": 39.175763170777515,
+     "sharpe": 1.3885184736974605,
+     "ok": true
+    },
+    {
+     "label": "s=1.5",
+     "total_return": 45.08894074250537,
+     "sharpe": 1.4238660161972674,
+     "ok": true
+    }
+   ],
+   "concentration": {
+    "total": 45.17239001097501,
+    "best_trade": {
+     "entry": "2023-09-28",
+     "exit": "2024-07-05",
+     "market": "KRW-BTC",
+     "ret": 0.12401137975867549,
+     "portfolio_contrib": 1.146602521740625
+    },
+    "total_ex_best_trade": 20.509520064075485,
+    "best_month": "2019-05",
+    "best_month_ret": 0.6969814047514877,
+    "total_ex_best_month": 26.208542109945313
+   },
+   "leak": {
+    "n_checks": 8,
+    "n_fail": 0
+   },
+   "fixed_param_oos": [
+    {
+     "params": "s=1.0",
+     "total_return": 45.17239001097501,
+     "cagr": 0.5518778808675522,
+     "max_drawdown": -0.4500900144022192,
+     "sharpe": 1.4521202802019915,
+     "n_trades": 89.0,
+     "avg_invested": 0.5230386252898027,
+     "days": 3183.0,
+     "sr_daily": 0.07599544731788925
+    }
+   ],
+   "criteria": {
+    "c1_walk_forward": true,
+    "c2_beats_cash_and_btc": true,
+    "c3_stress_positive": true,
+    "c4_multiple_testing": false,
+    "c5_param_stability": true,
+    "c6_concentration": true,
+    "c7_no_leak": true,
+    "all_pass": false
+   },
+   "criteria_detail": {
+    "c1": {
+     "n_windows": 35,
+     "regime_coverage": {
+      "2018_bear": 0.7753424657534247,
+      "2022_bear": 1.0,
+      "2024_bull": 1.0
+     }
+    },
+    "c2": {
+     "oos_return": 45.17239001097501,
+     "oos_sharpe": 1.4521202802019915,
+     "oos_maxdd": -0.4500900144022192,
+     "btc_return": 5.630981975718143,
+     "btc_sharpe": 0.6734299376635731,
+     "btc_maxdd": -0.7412748915887621
+    },
+    "c3": {
+     "stress_return": 38.732207100354245,
+     "stress_selected": [
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0"
+     ]
+    },
+    "c4": {
+     "rule": "both",
+     "dsr": 0.9089932217756714,
+     "dsr_pass": false,
+     "p_boot_adj": 0.19268617926218168,
+     "boot_pass": false,
+     "n_trials": 428
+    },
+    "c5": {
+     "n_neighbors": 4,
+     "n_ok": 4,
+     "applicable": true
+    },
+    "c6": {
+     "ex_best_trade": 20.509520064075485,
+     "ex_best_month": 26.208542109945313
+    },
+    "c7": {
+     "n_checks": 8,
+     "n_fail": 0
+    }
+   },
+   "criteria_passed": [
+    1,
+    2,
+    3,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "name": "R3_dual_ens",
+   "rule": "BTC 절반 x BTC 4개 평균선 투표 비율 + ETH 절반 x ETH 4개 평균선 투표 비율. 격자 없음(ETH 선택 편향 남음)",
+   "grid": [
+    "s=1.0"
+   ],
+   "oos_span": [
+    "2018-03-24",
+    "2026-12-10"
+   ],
+   "n_windows": 35,
+   "oos": {
+    "total_return": 61.65818232809478,
+    "cagr": 0.607172476666362,
+    "max_drawdown": -0.4114963076058681,
+    "sharpe": 1.4925602701174532,
+    "n_trades": 156.0,
+    "avg_invested": 0.5116066916967598,
+    "days": 3183.0
+   },
+   "oos_stress": {
+    "total_return": 53.09765527338158,
+    "cagr": 0.5803253507023376,
+    "max_drawdown": -0.4245060678850201,
+    "sharpe": 1.4457869877574436,
+    "n_trades": 156.0,
+    "avg_invested": 0.511605378096252,
+    "days": 3183.0
+   },
+   "btc_hold": {
+    "total_return": 5.630981975718143,
+    "cagr": 0.24225777335862242,
+    "max_drawdown": -0.7412748915887621,
+    "sharpe": 0.6734299376635731,
+    "n_trades": 1.0,
+    "avg_invested": 0.9996859296482412,
+    "days": 3183.0
+   },
+   "oos_yearly": {
+    "2018": -0.041968717983381865,
+    "2019": 0.7900139857699462,
+    "2020": 2.5528518043608863,
+    "2021": 2.453540824390754,
+    "2022": -0.2571445735586456,
+    "2023": 0.7621183608955959,
+    "2024": 0.9440158262837639,
+    "2025": 0.18848077467723168,
+    "2026": -0.015379990379104425
+   },
+   "btc_yearly": {
+    "2018": -0.5620248330949349,
+    "2019": 0.9790476190476189,
+    "2020": 2.854908565928778,
+    "2021": 0.7721740215966542,
+    "2022": -0.6287862778247393,
+    "2023": 1.7063428056359409,
+    "2024": 1.441092432555612,
+    "2025": -0.0803550270363429,
+    "2026": -0.5034758063123208
+   },
+   "selected_params": [
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0",
+    "s=1.0"
+   ],
+   "stats": {
+    "n_trials": 428,
+    "dsr": 0.9209035529523238,
+    "sr": 0.07811183488712066,
+    "sr0": 0.053263108223432255,
+    "sr_annual": 1.4923245101327565,
+    "sr_var_across_grid": 0.0,
+    "p_boot_raw": 0.0005499725013749313,
+    "p_boot_adj": 0.20978718431631305,
+    "p_boot_vs_btc_raw": 0.09269536523173841,
+    "p_boot_vs_btc_adj": 1.0,
+    "boot_B": 20000
+   },
+   "c4_break_even": {
+    "dsr_breakeven_N": 204,
+    "sidak_breakeven_N": 93,
+    "note": "largest trial count at which each half of criterion 4 would still pass; Sidak break-even uses the raw p at this run's resample count"
+   },
+   "loss_view": {
+    "cagr": 0.6069329953188745,
+    "max_drawdown": -0.4114963076058681,
+    "calmar": 1.4749415343483374,
+    "worst_year": -0.2571445735586456,
+    "worst_year_label": 2022,
+    "n_negative_years": 3,
+    "n_years": 9,
+    "worst_month": -0.16369431057901196,
+    "longest_underwater_days": 755
+   },
+   "recent_periods": {
+    "2022-01-01": {
+     "strategy": 1.9778306177434621,
+     "btc": 0.1198288939313894,
+     "strategy_sharpe": 0.9699530831313528,
+     "strategy_maxdd": -0.26793531770008483,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2023-08-28": {
+     "strategy": 2.0903007493391006,
+     "btc": 0.7961799873735949,
+     "strategy_sharpe": 1.3959316028121282,
+     "strategy_maxdd": -0.258168253473092,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2025-08-06": {
+     "strategy": -0.02316063675831681,
+     "btc": -0.6025702416077601,
+     "strategy_sharpe": 0.021282370500042138,
+     "strategy_maxdd": -0.20784627819294776,
+     "btc_maxdd": -0.6665543140592436
+    },
+    "2026-01-01": {
+     "strategy": -0.015379990379104425,
+     "btc": -0.5034758063123208,
+     "strategy_sharpe": 0.003546984304623134,
+     "strategy_maxdd": -0.14930998533666806,
+     "btc_maxdd": -0.5824634214969049
+    }
+   },
+   "robustness_not_in_criteria": {
+    "delay1": {
+     "oos_return": 41.99805832380685,
+     "sharpe": 1.3586854909813197,
+     "maxdd": -0.4667815636408146,
+     "stress_return": 36.08066742569234,
+     "btc_sharpe": 0.6734299376635731,
+     "btc_maxdd": -0.7412748915887621,
+     "n_trials": 433,
+     "dsr": 0.84183754784249,
+     "p_boot_raw": 0.0010499475026248687,
+     "p_boot_adj": 0.3654670758177051,
+     "criteria": {
+      "c1_walk_forward": true,
+      "c2_beats_cash_and_btc": true,
+      "c3_stress_positive": true,
+      "c4_multiple_testing": false,
+      "c5_param_stability": true,
+      "c6_concentration": true,
+      "c7_no_leak": true,
+      "all_pass": false
+     }
+    },
+    "slip030": {
+     "oos_return": 42.4108061545078,
+     "sharpe": 1.3757011954171168,
+     "maxdd": -0.44346031097476935,
+     "stress_return": 53.09765527338158,
+     "btc_sharpe": 0.6723662146885249,
+     "btc_maxdd": -0.7412748915887621,
+     "n_trials": 433,
+     "dsr": 0.855562601970614,
+     "p_boot_raw": 0.0010999450027498626,
+     "p_boot_adj": 0.3790708645912457,
+     "criteria": {
+      "c1_walk_forward": true,
+      "c2_beats_cash_and_btc": true,
+      "c3_stress_positive": true,
+      "c4_multiple_testing": false,
+      "c5_param_stability": true,
+      "c6_concentration": true,
+      "c7_no_leak": true,
+      "all_pass": false
+     }
+    }
+   },
+   "neighbors": [
+    {
+     "label": "s=0.5",
+     "total_return": 78.01849868733996,
+     "sharpe": 1.5763897654945849,
+     "ok": true
+    },
+    {
+     "label": "s=0.75",
+     "total_return": 68.40023032962006,
+     "sharpe": 1.5141773709491815,
+     "ok": true
+    },
+    {
+     "label": "s=1.25",
+     "total_return": 45.56303420084463,
+     "sharpe": 1.3881019304801356,
+     "ok": true
+    },
+    {
+     "label": "s=1.5",
+     "total_return": 42.38209691714634,
+     "sharpe": 1.3565163548351187,
+     "ok": true
+    }
+   ],
+   "concentration": {
+    "total": 61.65818232809478,
+    "best_trade": {
+     "entry": "2025-04-23",
+     "exit": "2025-11-15",
+     "market": "KRW-ETH",
+     "ret": 0.10134216680491548,
+     "portfolio_contrib": 0.2999756345702728
+    },
+    "total_ex_best_trade": 47.19950517673158,
+    "best_month": "2019-05",
+    "best_month_ret": 0.7036853601119486,
+    "total_ex_best_month": 35.77802474277148
+   },
+   "leak": {
+    "n_checks": 8,
+    "n_fail": 0
+   },
+   "fixed_param_oos": [
+    {
+     "params": "s=1.0",
+     "total_return": 61.65818232809478,
+     "cagr": 0.607172476666362,
+     "max_drawdown": -0.4114963076058681,
+     "sharpe": 1.4925602701174532,
+     "n_trades": 156.0,
+     "avg_invested": 0.5116066916967598,
+     "days": 3183.0,
+     "sr_daily": 0.07811183488712066
+    }
+   ],
+   "criteria": {
+    "c1_walk_forward": true,
+    "c2_beats_cash_and_btc": true,
+    "c3_stress_positive": true,
+    "c4_multiple_testing": false,
+    "c5_param_stability": true,
+    "c6_concentration": true,
+    "c7_no_leak": true,
+    "all_pass": false
+   },
+   "criteria_detail": {
+    "c1": {
+     "n_windows": 35,
+     "regime_coverage": {
+      "2018_bear": 0.7753424657534247,
+      "2022_bear": 1.0,
+      "2024_bull": 1.0
+     }
+    },
+    "c2": {
+     "oos_return": 61.65818232809478,
+     "oos_sharpe": 1.4925602701174532,
+     "oos_maxdd": -0.4114963076058681,
+     "btc_return": 5.630981975718143,
+     "btc_sharpe": 0.6734299376635731,
+     "btc_maxdd": -0.7412748915887621
+    },
+    "c3": {
+     "stress_return": 53.09765527338158,
+     "stress_selected": [
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0",
+      "s=1.0"
+     ]
+    },
+    "c4": {
+     "rule": "both",
+     "dsr": 0.9209035529523238,
+     "dsr_pass": false,
+     "p_boot_adj": 0.20978718431631305,
+     "boot_pass": false,
+     "n_trials": 428
+    },
+    "c5": {
+     "n_neighbors": 4,
+     "n_ok": 4,
+     "applicable": true
+    },
+    "c6": {
+     "ex_best_trade": 47.19950517673158,
+     "ex_best_month": 35.77802474277148
+    },
+    "c7": {
+     "n_checks": 8,
+     "n_fail": 0
+    }
+   },
+   "criteria_passed": [
+    1,
+    2,
+    3,
+    5,
+    6,
+    7
+   ]
+  }
+ ],
+ "btc_hold_loss_view": {
+  "cagr": 0.24217313942925878,
+  "max_drawdown": -0.7412748915887621,
+  "calmar": 0.3266981549991706,
+  "worst_year": -0.6287862778247393,
+  "worst_year_label": 2022,
+  "n_negative_years": 4,
+  "n_years": 9,
+  "worst_month": -0.36260820999720744,
+  "longest_underwater_days": 841
+ },
+ "runtime_s": 70.0,
+ "notes": {
+  "c6_degenerate": "R3_static_mix and R3_cash_floor never go fully to cash, so the whole OOS is ONE round-trip trade. Removing that 'best trade' leaves ~0 (6.7e-16 and 7.8e-15): wf.py marks c6 as passed only by floating-point noise. Read strictly, the best-trade half of c6 is not met for these two (criteria_passed_strict below).",
+  "dsr_single_point_grid": "R3_btc_ens / R3_dual_ens have a 1-point grid, so sr_var_across_grid = 0 and the DSR uses the floor 1/T (the most lenient variance). They still fail c4.",
+  "criteria_passed_strict": {
+   "R3_static_mix": [
+    1,
+    3,
+    5,
+    7
+   ],
+   "R3_cash_floor": [
+    1,
+    2,
+    3,
+    5,
+    7
+   ],
+   "R3_dca_trend": [
+    1,
+    2,
+    3,
+    5,
+    6,
+    7
+   ],
+   "R3_btc_ens": [
+    1,
+    2,
+    3,
+    5,
+    6,
+    7
+   ],
+   "R3_dual_ens": [
+    1,
+    2,
+    3,
+    5,
+    6,
+    7
+   ]
+  },
+  "eth_bias": "R3_dual_ens keeps the ETH sleeve, which was the best of 11 BTC+X pairs in verify_r1 (selection bias not removed).",
+  "n50_not_clean": "N=50 in R3_cash_floor / R3_dca_trend was chosen by the earlier study on 2023-08..2025-08, inside this OOS."
+ }
+}

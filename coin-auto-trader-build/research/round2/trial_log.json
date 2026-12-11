@@ -998,7 +998,232 @@
    "key": "WF|R2_core_sat|f629049ca3b5|{\"first_test\": null, \"min_train_days\": 180, \"select_metric\": \"sharpe\", \"test_days\": 91, \"train_days\": 365}",
    "note": "R2_core_sat",
    "time_utc": "2026-12-11T18:06:27Z"
+  },
+  {
+   "key": "R3_static_mix|w=0.3",
+   "note": "R3_static_mix",
+   "time_utc": "2026-12-11T18:39:06Z"
+  },
+  {
+   "key": "R3_static_mix|w=0.5",
+   "note": "R3_static_mix",
+   "time_utc": "2026-12-11T18:39:06Z"
+  },
+  {
+   "key": "R3_static_mix|w=0.7",
+   "note": "R3_static_mix",
+   "time_utc": "2026-12-11T18:39:06Z"
+  },
+  {
+   "key": "WFNB|R3_static_mix|w=0.3|w=0.5|w=0.7|wx0.5",
+   "note": "R3_static_mix",
+   "time_utc": "2026-12-11T18:39:06Z"
+  },
+  {
+   "key": "WFNB|R3_static_mix|w=0.3|w=0.5|w=0.7|wx0.75",
+   "note": "R3_static_mix",
+   "time_utc": "2026-12-11T18:39:06Z"
+  },
+  {
+   "key": "WFNB|R3_static_mix|w=0.3|w=0.5|w=0.7|wx1.25",
+   "note": "R3_static_mix",
+   "time_utc": "2026-12-11T18:39:06Z"
+  },
+  {
+   "key": "WFNB|R3_static_mix|w=0.3|w=0.5|w=0.7|wx1.5",
+   "note": "R3_static_mix",
+   "time_utc": "2026-12-11T18:39:06Z"
+  },
+  {
+   "key": "WF|R3_static_mix|w=0.3|w=0.5|w=0.7|{\"first_test\": null, \"min_train_days\": 180, \"select_metric\": \"sharpe\", \"test_days\": 91, \"train_days\": 365}",
+   "note": "R3_static_mix",
+   "time_utc": "2026-12-11T18:39:06Z"
+  },
+  {
+   "key": "R3_cash_floor|N=50,b=0.2",
+   "note": "R3_cash_floor",
+   "time_utc": "2026-12-11T18:39:10Z"
+  },
+  {
+   "key": "R3_cash_floor|N=50,b=0.35",
+   "note": "R3_cash_floor",
+   "time_utc": "2026-12-11T18:39:10Z"
+  },
+  {
+   "key": "R3_cash_floor|N=50,b=0.5",
+   "note": "R3_cash_floor",
+   "time_utc": "2026-12-11T18:39:10Z"
+  },
+  {
+   "key": "WFNB|R3_cash_floor|N=50,b=0.2|N=50,b=0.35|N=50,b=0.5|Nx0.5",
+   "note": "R3_cash_floor",
+   "time_utc": "2026-12-11T18:39:10Z"
+  },
+  {
+   "key": "WFNB|R3_cash_floor|N=50,b=0.2|N=50,b=0.35|N=50,b=0.5|Nx0.75",
+   "note": "R3_cash_floor",
+   "time_utc": "2026-12-11T18:39:10Z"
+  },
+  {
+   "key": "WFNB|R3_cash_floor|N=50,b=0.2|N=50,b=0.35|N=50,b=0.5|Nx1.25",
+   "note": "R3_cash_floor",
+   "time_utc": "2026-12-11T18:39:10Z"
+  },
+  {
+   "key": "WFNB|R3_cash_floor|N=50,b=0.2|N=50,b=0.35|N=50,b=0.5|Nx1.5",
+   "note": "R3_cash_floor",
+   "time_utc": "2026-12-11T18:39:10Z"
+  },
+  {
+   "key": "WFNB|R3_cash_floor|N=50,b=0.2|N=50,b=0.35|N=50,b=0.5|bx0.5",
+   "note": "R3_cash_floor",
+   "time_utc": "2026-12-11T18:39:10Z"
+  },
+  {
+   "key": "WFNB|R3_cash_floor|N=50,b=0.2|N=50,b=0.35|N=50,b=0.5|bx0.75",
+   "note": "R3_cash_floor",
+   "time_utc": "2026-12-11T18:39:10Z"
+  },
+  {
+   "key": "WFNB|R3_cash_floor|N=50,b=0.2|N=50,b=0.35|N=50,b=0.5|bx1.25",
+   "note": "R3_cash_floor",
+   "time_utc": "2026-12-11T18:39:10Z"
+  },
+  {
+   "key": "WFNB|R3_cash_floor|N=50,b=0.2|N=50,b=0.35|N=50,b=0.5|bx1.5",
+   "note": "R3_cash_floor",
+   "time_utc": "2026-12-11T18:39:10Z"
+  },
+  {
+   "key": "WF|R3_cash_floor|N=50,b=0.2|N=50,b=0.35|N=50,b=0.5|{\"first_test\": null, \"min_train_days\": 180, \"select_metric\": \"sharpe\", \"test_days\": 91, \"train_days\": 365}",
+   "note": "R3_cash_floor",
+   "time_utc": "2026-12-11T18:39:10Z"
+  },
+  {
+   "key": "R3_dca_trend|K=4,N=50,mode=exit",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "R3_dca_trend|K=13,N=50,mode=exit",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "R3_dca_trend|K=26,N=50,mode=exit",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "R3_dca_trend|K=4,N=50,mode=pause",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "R3_dca_trend|K=13,N=50,mode=pause",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "R3_dca_trend|K=26,N=50,mode=pause",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "WFNB|R3_dca_trend|9fba71fd4385|Kx0.5",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "WFNB|R3_dca_trend|9fba71fd4385|Kx0.75",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "WFNB|R3_dca_trend|9fba71fd4385|Kx1.25",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "WFNB|R3_dca_trend|9fba71fd4385|Kx1.5",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "WFNB|R3_dca_trend|9fba71fd4385|Nx0.5",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "WFNB|R3_dca_trend|9fba71fd4385|Nx0.75",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "WFNB|R3_dca_trend|9fba71fd4385|Nx1.25",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "WFNB|R3_dca_trend|9fba71fd4385|Nx1.5",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "WF|R3_dca_trend|9fba71fd4385|{\"first_test\": null, \"min_train_days\": 180, \"select_metric\": \"sharpe\", \"test_days\": 91, \"train_days\": 365}",
+   "note": "R3_dca_trend",
+   "time_utc": "2026-12-11T18:39:15Z"
+  },
+  {
+   "key": "R3_btc_ens|s=1.0",
+   "note": "R3_btc_ens",
+   "time_utc": "2026-12-11T18:39:17Z"
+  },
+  {
+   "key": "R3_btc_ens|s=0.5",
+   "note": "R3_btc_ens",
+   "time_utc": "2026-12-11T18:39:17Z"
+  },
+  {
+   "key": "R3_btc_ens|s=0.75",
+   "note": "R3_btc_ens",
+   "time_utc": "2026-12-11T18:39:17Z"
+  },
+  {
+   "key": "R3_btc_ens|s=1.25",
+   "note": "R3_btc_ens",
+   "time_utc": "2026-12-11T18:39:17Z"
+  },
+  {
+   "key": "R3_btc_ens|s=1.5",
+   "note": "R3_btc_ens",
+   "time_utc": "2026-12-11T18:39:17Z"
+  },
+  {
+   "key": "R3_dual_ens|s=1.0",
+   "note": "R3_dual_ens",
+   "time_utc": "2026-12-11T18:39:20Z"
+  },
+  {
+   "key": "R3_dual_ens|s=0.5",
+   "note": "R3_dual_ens",
+   "time_utc": "2026-12-11T18:39:20Z"
+  },
+  {
+   "key": "R3_dual_ens|s=0.75",
+   "note": "R3_dual_ens",
+   "time_utc": "2026-12-11T18:39:20Z"
+  },
+  {
+   "key": "R3_dual_ens|s=1.25",
+   "note": "R3_dual_ens",
+   "time_utc": "2026-12-11T18:39:20Z"
+  },
+  {
+   "key": "R3_dual_ens|s=1.5",
+   "note": "R3_dual_ens",
+   "time_utc": "2026-12-11T18:39:20Z"
   }
  ],
- "total": 383
+ "total": 428
 }
