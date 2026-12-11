@@ -1,0 +1,5 @@
+sim/*.py
+sim/__pycache__/
+sim/logs/
+sim/.env
+sim/reports/
