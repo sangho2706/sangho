@@ -229,3 +229,34 @@ def test_recent_folders(env, tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     r = c.get("/api/recent-folders").json()
     assert [x["path"] for x in r] == [str(target)]
+
+
+def test_updater_apply_zip(tmp_path):
+    import io, zipfile
+    from jarvis import updater
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("repo-abc/jarvis/new.py", "x=1")
+        z.writestr("repo-abc/requirements.txt", "fastapi\n")
+        z.writestr("repo-abc/status.md", "secret")        # 허용 밖
+        z.writestr("repo-abc/jarvis/../../evil.txt", "e")  # 경로 이탈
+    assert updater.apply_zip(buf.getvalue(), tmp_path) is True
+    assert (tmp_path / "jarvis" / "new.py").read_text() == "x=1"
+    assert not (tmp_path / "status.md").exists() and not (tmp_path.parent / "evil.txt").exists()
+    assert updater.apply_zip(buf.getvalue(), tmp_path) is False  # requirements 동일
+
+
+def test_update_api_dev_checkout(env):
+    c, _ = env
+    from jarvis import updater
+    assert updater.is_dev_checkout()  # 이 저장소는 git clone 이므로 자동업데이트 제외
+    assert updater.update() is False
+
+
+def test_doctor_codes(monkeypatch):
+    from jarvis import doctor
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    assert doctor.main() == 0
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setattr(doctor, "find_claude", lambda: None)
+    assert doctor.main() == 3

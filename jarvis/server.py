@@ -251,6 +251,9 @@ def create_app(db_path=None, chat=None, agent=None, token=None) -> FastAPI:
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, ChatError) else f"{type(e).__name__}: {e}"
             logging.getLogger("jarvis").exception("chat 오류")
+            if "not logged in" in msg.lower():
+                from .doctor import MARK
+                MARK.unlink(missing_ok=True)  # 다음 실행 때 로그인 점검을 다시 하도록
             print(f"[Jarvis 대화 오류] {msg}", flush=True)
             db.update("messages", mid, content=(buf + "\n\n" if buf else "") + "⚠ " + msg, status="error")
             bus.publish({"type": "chat.error", "conv_id": cid, "msg_id": mid, "error": msg})
@@ -388,6 +391,31 @@ def create_app(db_path=None, chat=None, agent=None, token=None) -> FastAPI:
     @guarded
     async def discard(tid: int):
         await orch.discard(tid); return {"ok": True}
+
+    # ---------------- 업데이트
+    from . import updater
+
+    @app.get("/api/update", dependencies=[api])
+    @guarded
+    async def update_check():
+        try:
+            return await asyncio.to_thread(updater.check)
+        except Exception as e:  # noqa: BLE001
+            raise ValueError(f"업데이트 확인 실패: {e}")
+
+    @app.post("/api/update", dependencies=[api])
+    @guarded
+    async def update_apply():
+        busy = db.one("SELECT COUNT(*) n FROM tasks WHERE status IN ('queued','planning','executing','verifying')")["n"]
+        if busy:
+            raise ValueError("실행 중인 작업이 끝난 뒤 업데이트하세요.")
+        try:
+            done = await asyncio.to_thread(updater.update)
+        except Exception as e:  # noqa: BLE001
+            raise ValueError(f"업데이트 실패: {e}")
+        if done:
+            asyncio.get_running_loop().call_later(1.5, lambda: os._exit(updater.RESTART_CODE))
+        return {"updated": done}
 
     # ---------------- realtime (SSE)
     @app.get("/api/events", dependencies=[api])

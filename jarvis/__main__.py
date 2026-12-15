@@ -22,6 +22,9 @@ def main():
     ap.add_argument("--host", default="127.0.0.1", help="폰에서 접속하려면 0.0.0.0")
     ap.add_argument("--port", type=int, default=8765)
     a = ap.parse_args()
+    from . import updater
+    if updater.auto():
+        raise SystemExit(updater.RESTART_CODE)
     from .server import create_app
     tok = get_token()
     print("=" * 56)

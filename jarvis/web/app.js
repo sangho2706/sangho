@@ -135,7 +135,7 @@ function settingsModal() {
   <label>에이전트 최대 턴</label><input id="s_turns" type="number" min="5" max="300" value="${s.max_turns}">
   <label>검증 실패 시 자동 수정 라운드</label><input id="s_fix" type="number" min="0" max="5" value="${s.fix_rounds}">
   <label><input type="checkbox" id="s_plan" style="width:auto" ${s.require_plan_approval ? "checked" : ""}> 구현 전에 계획 승인 받기 (권장)</label>
-  <div class="hr"></div><button id="notif">🔔 알림 허용</button> <button class="bad" id="logout">로그아웃</button>`,
+  <div class="hr"></div><button id="upd">⬆ 업데이트 확인</button> <button id="notif">🔔 알림 허용</button> <button class="bad" id="logout">로그아웃</button>`,
     async () => {
       S.state.settings = await api("/settings", "PUT", {
         chat_model: $("#s_chat").value, impl_model: $("#s_impl").value, effort: $("#s_eff").value, workspace: $("#s_ws").value,
@@ -144,6 +144,13 @@ function settingsModal() {
     },
     () => {
       $("#logout").onclick = () => { localStorage.removeItem("jv_token"); S.token = ""; S.state = null; location.reload(); };
+      $("#upd").onclick = async () => {
+        const r = await act(() => api("/update")); if (!r) return;
+        if (r.dev) return toast("개발용 폴더라 자동 업데이트를 하지 않습니다");
+        if (!r.available) return toast("최신 버전입니다 (" + r.current + ")");
+        if (!confirm(`새 버전이 있습니다 (${r.current} → ${r.latest}). 업데이트하고 다시 시작할까요?`)) return;
+        const u = await act(() => api("/update", "POST")); if (u?.updated) { toast("업데이트 중… 잠시 후 자동으로 다시 연결됩니다"); setTimeout(() => location.reload(), 8000); }
+      };
       $("#notif").onclick = () => Notification.requestPermission().then(r => toast("알림: " + r));
     });
 }

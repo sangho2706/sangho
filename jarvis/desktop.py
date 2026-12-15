@@ -9,9 +9,13 @@ from .config import get_token
 from .server import create_app
 
 PORT = 8765
+_restart = threading.Event()
 
 
 def main():
+    from . import updater
+    if updater.auto():
+        raise SystemExit(updater.RESTART_CODE)
     cfg = uvicorn.Config(create_app(), host="0.0.0.0", port=PORT, log_level="warning")
     server = uvicorn.Server(cfg)
     threading.Thread(target=server.run, daemon=True).start()
@@ -32,6 +36,8 @@ def main():
         except KeyboardInterrupt:
             pass
     server.should_exit = True
+    if _restart.is_set():
+        raise SystemExit(75)
 
 
 if __name__ == "__main__":
