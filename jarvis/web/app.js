@@ -68,6 +68,8 @@ function onEvent(ev) {
     if (ev.error) toast("⚠ " + ev.error);
     if (document.querySelector(`[data-mid="${ev.msg_id}"]`)) route();
     if (ev.type === "chat.done") notify("Jarvis", "답변이 도착했습니다");
+  } else if (ev.type === "approval.request") { showApproval(ev);
+  } else if (ev.type === "approval.done") { document.getElementById("ap_" + ev.id)?.remove();
   } else if (ev.type === "task.update") {
     const t = ev.task;
     if (location.hash.startsWith(`#/t/${t.id}`) || location.hash.startsWith(`#/p/${t.project_id}/tasks`) || location.hash === "" || location.hash === "#/") route();
@@ -75,6 +77,35 @@ function onEvent(ev) {
   } else if (ev.type === "task.log") {
     const lg = $("#log"); if (lg && lg.dataset.tid == ev.task_id) { lg.insertAdjacentHTML("beforeend", logLine(ev)); lg.scrollTop = lg.scrollHeight; }
   }
+}
+// 호출어(“자비스”) 뒤의 말만 명령으로 보낸다. 호출어 없는 대화는 전송/처리하지 않는다(토큰 사용 없음).
+function startWake(SR) {
+  if (S.rec) return; let armedUntil = 0;
+  const rec = S.rec = new SR(); rec.lang = "ko-KR"; rec.continuous = true; rec.interimResults = false;
+  rec.onresult = e => {
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (!e.results[i].isFinal) continue; const t = e.results[i][0].transcript.trim();
+      const m = t.match(/(자비스|쟈비스|제이비스|jarvis)[\s,.!?]*(.*)$/i);
+      if (m && m[2].trim()) { armedUntil = 0; toast("🎤 " + m[2].trim()); window._jvSend?.(m[2].trim()); }
+      else if (m) { armedUntil = Date.now() + 8000; toast("🎧 네, 말씀하세요"); }
+      else if (Date.now() < armedUntil) { armedUntil = 0; toast("🎤 " + t); window._jvSend?.(t); }
+    }
+  };
+  rec.onerror = e => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { S.wakeOn = false; localStorage.setItem("jv_wake", "0"); toast("마이크 권한이 필요합니다 (PC 브라우저 localhost 에서만 동작)"); } };
+  rec.onend = () => { S.rec = null; if (S.wakeOn) setTimeout(() => startWake(SR), 400); };
+  try { rec.start(); } catch (_) { S.rec = null; }
+}
+function stopWake() { S.wakeOn = false; const r = S.rec; S.rec = null; try { r?.stop(); } catch (_) { } }
+const shownApprovals = new Set();
+function showApproval(ev) {
+  if (shownApprovals.has(ev.id)) return; shownApprovals.add(ev.id);
+  const m = document.createElement("div"); m.className = "modal"; m.id = "ap_" + ev.id;
+  m.innerHTML = `<div><h3>🛡 PC 작업 허용할까요?</h3><p class="mut">Claude가 이 PC에서 아래 작업을 하려고 합니다 (${esc(ev.tool)})</p><div class="log" style="max-height:30vh">${esc(ev.summary)}</div>
+  <div class="row" style="margin-top:14px"><button class="pri grow" id="al">허용</button><button class="bad grow" id="dn">거부</button></div></div>`;
+  document.body.appendChild(m);
+  const send = allow => { api("/approvals/" + ev.id, "POST", { allow }).catch(e => toast("⚠ " + e.message)); m.remove(); };
+  $("#al", m).onclick = () => send(true); $("#dn", m).onclick = () => send(false);
+  notify("Jarvis", "PC 작업 허용 확인이 필요합니다");
 }
 function notify(t, b) { try { if (document.hidden && Notification.permission === "granted") new Notification(t, { body: b, icon: "/icon-192.png" }); } catch (_) { } }
 const logLine = e => `<div class="${esc(e.kind)}">${esc(e.kind === "tool" ? "› " : "")}${esc(e.text)}</div>`;
@@ -174,20 +205,35 @@ async function chatTab(body, p, cid) {
   const convs = await api(`/projects/${p.id}/conversations`);
   if (!cid) { cid = convs[0]?.id; if (!cid) { cid = (await api(`/projects/${p.id}/conversations`, "POST")).id; } location.replace(`#/p/${p.id}/chat/${cid}`); return; }
   const c = await act(() => api("/conversations/" + cid)); if (!c) return;
+  api("/approvals").then(l => l.forEach(showApproval)).catch(() => { });
   const streaming = c.messages.some(m => m.status === "streaming");
   body.innerHTML = `<div class="chat"><div class="row" style="padding:8px 14px;border-bottom:1px solid var(--line)">
     <select id="cv" class="grow">${convs.map(x => `<option value="${x.id}" ${x.id === cid ? "selected" : ""}>${esc(x.title)}</option>`).join("")}</select>
     <button id="nc">＋</button><button id="spec" class="pri">📋 명세서</button></div>
+    <div class="row" style="padding:6px 14px;border-bottom:1px solid var(--line)"><label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--tx)"><input type="checkbox" id="pcm" style="width:auto"> 💻 PC 작업 모드 <span class="mut">(켜면 Claude가 이 PC에서 직접 실행 · 위험한 작업은 허용 확인)</span></label>
+    <button id="wake" class="ghost" style="display:none">🎧 호출어 듣기: 꺼짐</button></div>
     <div class="msgs">${c.messages.map(m => `<div class="m ${m.role} ${m.status === "error" ? "err" : ""}" data-mid="${m.id}" data-raw="${esc(m.content)}">${md(m.content) || (m.status === "streaming" ? "…" : "")}${m.status === "error" && !m.content ? '<div class="mut">⚠ 중단/오류</div>' : ""}</div>`).join("") || `<p class="mut">이 프로젝트에 대해 무엇이든 이야기하세요. 정리가 되면 [명세서]로 작업을 만들 수 있습니다.</p>`}</div>
-    <div class="composer"><textarea id="in" rows="1" placeholder="메시지 (Ctrl+Enter 전송)"></textarea><button class="pri" id="send">${streaming ? "■" : "전송"}</button></div></div>`;
+    <div class="composer"><textarea id="in" rows="1" placeholder="메시지 (Ctrl+Enter 전송)"></textarea><button id="mic" title="음성 입력" style="display:none">🎤</button><button class="pri" id="send">${streaming ? "■" : "전송"}</button></div></div>`;
   scrollMsgs();
   $("#cv").onchange = e => location.hash = `#/p/${p.id}/chat/${e.target.value}`;
   $("#nc").onclick = () => act(async () => { const n = await api(`/projects/${p.id}/conversations`, "POST"); location.hash = `#/p/${p.id}/chat/${n.id}`; });
   const send = () => {
     if (streaming) return act(() => api(`/conversations/${cid}/stop`, "POST"));
     const t = $("#in").value.trim(); if (!t) return;
-    act(async () => { await api(`/conversations/${cid}/messages`, "POST", { content: t }); route(); });
+    act(async () => { await api(`/conversations/${cid}/messages`, "POST", { content: t, mode: $("#pcm").checked ? "pc" : "chat" }); route(); });
   };
+  const pcm = $("#pcm"); pcm.checked = localStorage.getItem("jv_pc") === "1"; pcm.onchange = () => localStorage.setItem("jv_pc", pcm.checked ? "1" : "0");
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SR) { const mic = $("#mic"); mic.style.display = ""; let rec = null;
+    mic.onclick = () => { if (rec) { rec.stop(); return; } rec = new SR(); rec.lang = "ko-KR"; rec.interimResults = true; rec.continuous = false;
+      const base = $("#in").value; mic.textContent = "⏺";
+      rec.onresult = e => { $("#in").value = base + [...e.results].map(r => r[0].transcript).join(""); };
+      rec.onerror = e => toast("음성 인식 오류: " + e.error + (e.error === "not-allowed" ? " (마이크 권한/보안 연결 필요)" : ""));
+      rec.onend = () => { rec = null; mic.textContent = "🎤"; }; rec.start(); }; }
+  window._jvSend = t => { if (streaming) return; $("#in").value = t; send(); };
+  if (SR) { const wb = $("#wake"); wb.style.display = ""; const paint = () => wb.textContent = "🎧 호출어 듣기: " + (S.wakeOn ? "켜짐 (“자비스, …”)" : "꺼짐"); paint();
+    wb.onclick = () => { S.wakeOn = !S.wakeOn; localStorage.setItem("jv_wake", S.wakeOn ? "1" : "0"); paint(); S.wakeOn ? startWake(SR) : stopWake(); };
+    if (localStorage.getItem("jv_wake") === "1") { S.wakeOn = true; paint(); startWake(SR); } }
   $("#send").onclick = send; $("#in").onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); };
   $("#spec").onclick = async () => {
     toast("명세서를 정리하는 중…"); const spec = await act(() => api(`/conversations/${cid}/spec`, "POST")); $("#toast").classList.remove("show"); if (spec) specModal(p, cid, spec);

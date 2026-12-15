@@ -260,3 +260,45 @@ def test_doctor_codes(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     monkeypatch.setattr(doctor, "find_claude", lambda: None)
     assert doctor.main() == 3
+
+
+@pytest.mark.parametrize("cmd,exp", [
+    ("Get-ChildItem C:\\Users", "allow"), ("dir", "allow"), ("python --version", "allow"), ("git status", "allow"),
+    ("Get-Process | Sort-Object CPU", "allow"),
+    ("Set-ItemProperty -Path HKCU:\\x -Name a -Value 1", "ask"), ("winget install foo", "ask"), ("echo hi > a.txt", "ask"),
+    ("del a.txt", "ask"), ("pip install requests", "ask"), ("Start-Process notepad", "ask"),
+    ("format c:", "deny"), ("rm -rf /", "deny"), ("diskpart", "deny"), ("reg delete HKLM\\Software /f", "deny")])
+def test_pc_policy(cmd, exp):
+    from jarvis import pc
+    assert pc.classify("PowerShell", {"command": cmd}) == exp, cmd
+
+
+def test_pc_mode_approval_flow(tmp_path, monkeypatch):
+    from jarvis.pc import classify
+    assert classify("Write", {"file_path": "x"}) == "ask" and classify("Read", {}) == "allow"
+
+    class FakePC:
+        async def stream(self, model, prompt, cwd, ask):
+            yield "확인합니다. "
+            ok = await ask("PowerShell", "Set-Volume 50")
+            yield "완료" if ok else "거부됨"
+
+    app = create_app(db_path=tmp_path / "p.db", chat=FakeChat(), agent=FakeAgent(), token="tok", pc=FakePC())
+    proj = tmp_path / "pp"; proj.mkdir()
+    with TestClient(app, headers={"Authorization": "Bearer tok"}) as c:
+        p = c.post("/api/projects", json={"name": "x", "path": str(proj)}).json()
+        cid = c.post(f"/api/projects/{p['id']}/conversations").json()["id"]
+        c.post(f"/api/conversations/{cid}/messages", json={"content": "볼륨 줄여줘", "mode": "pc"})
+        for _ in range(50):
+            pend = c.get("/api/approvals").json()
+            if pend:
+                break
+            time.sleep(0.1)
+        assert pend and pend[0]["summary"] == "Set-Volume 50"
+        assert c.post(f"/api/approvals/{pend[0]['id']}", json={"allow": True}).status_code == 200
+        for _ in range(50):
+            msgs = c.get(f"/api/conversations/{cid}").json()["messages"]
+            if msgs[-1]["status"] == "done":
+                break
+            time.sleep(0.1)
+        assert msgs[-1]["content"] == "확인합니다. 완료"

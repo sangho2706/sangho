@@ -17,7 +17,8 @@ from pydantic import BaseModel
 from . import context, gitops
 from .agent import SDKAgent
 from .bus import Bus
-from .chat import ChatError, default_chat, to_api_messages
+from .chat import ChatError, default_chat, to_api_messages, transcript
+from .pc import PCAgent
 from .config import CHAT_MODELS, EFFORTS, HOME, IMPL_MODELS, get_token
 from .db import DB
 from .tasks import Orchestrator
@@ -25,12 +26,14 @@ from .tasks import Orchestrator
 WEB = Path(__file__).parent / "web"
 
 
-def create_app(db_path=None, chat=None, agent=None, token=None) -> FastAPI:
+def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> FastAPI:
     app = FastAPI(title="Jarvis")
     db = DB(db_path or HOME / "jarvis.db")
     bus = Bus()
     chat = chat or default_chat()
     orch = Orchestrator(db, bus, agent or SDKAgent())
+    pc = pc or PCAgent()
+    approvals: dict[str, dict] = {}
     tok = token or get_token()
     streaming: dict[int, asyncio.Task] = {}
     for m in db.q("SELECT id FROM messages WHERE status='streaming'"):
@@ -220,6 +223,7 @@ def create_app(db_path=None, chat=None, agent=None, token=None) -> FastAPI:
 
     class Msg(BaseModel):
         content: str
+        mode: str = "chat"
 
     async def build_ctx(pid):
         p = project_or_404(pid)
@@ -239,12 +243,30 @@ def create_app(db_path=None, chat=None, agent=None, token=None) -> FastAPI:
                 f"'이 프로그램'이 Jarvis 앱을 뜻할 때는 위 정보를 근거로 답하세요.\n\n")
         return info + await context.build(p, recent, branch)
 
-    async def run_chat(cid, mid, pid, model):
+    async def ask_user(cid, tool, summary) -> bool:
+        aid = secrets.token_hex(6)
+        fut = asyncio.get_running_loop().create_future()
+        approvals[aid] = {"id": aid, "conv_id": cid, "tool": tool, "summary": summary, "fut": fut}
+        bus.publish({"type": "approval.request", "id": aid, "conv_id": cid, "tool": tool, "summary": summary})
+        try:
+            return await asyncio.wait_for(fut, 300)
+        except asyncio.TimeoutError:
+            return False
+        finally:
+            approvals.pop(aid, None)
+            bus.publish({"type": "approval.done", "id": aid})
+
+    async def run_chat(cid, mid, pid, model, mode="chat"):
         buf, last = "", time.time()
         try:
             ctx = await build_ctx(pid)
             rows = db.q("SELECT * FROM messages WHERE conv_id=? AND id<? ORDER BY id", (cid, mid))
-            async for delta in chat.stream(model, ctx, to_api_messages(rows)):
+            if mode == "pc":
+                msgs = to_api_messages(rows)
+                stream = pc.stream(model, transcript(msgs), Path(project_or_404(pid)["path"]), lambda t, s: ask_user(cid, t, s))
+            else:
+                stream = chat.stream(model, ctx, to_api_messages(rows))
+            async for delta in stream:
                 buf += delta
                 bus.publish({"type": "chat.delta", "conv_id": cid, "msg_id": mid, "text": delta})
                 if time.time() - last > 1:
@@ -283,8 +305,24 @@ def create_app(db_path=None, chat=None, agent=None, token=None) -> FastAPI:
         mid = db.x("INSERT INTO messages(conv_id,role,content,status,created) VALUES(?,?,?,?,?)",
                    (cid, "assistant", "", "streaming", now))
         model = db.settings()["chat_model"]
-        streaming[cid] = asyncio.create_task(run_chat(cid, mid, c["project_id"], model))
+        streaming[cid] = asyncio.create_task(run_chat(cid, mid, c["project_id"], model, "pc" if m.mode == "pc" else "chat"))
         return {"user_id": uid, "assistant_id": mid}
+
+    @app.get("/api/approvals", dependencies=[api])
+    async def pending_approvals():
+        return [{k: v for k, v in a.items() if k != "fut"} for a in approvals.values()]
+
+    class Decision(BaseModel):
+        allow: bool
+
+    @app.post("/api/approvals/{aid}", dependencies=[api])
+    async def decide(aid: str, d: Decision):
+        a = approvals.get(aid)
+        if not a:
+            raise HTTPException(404, "이미 처리되었거나 만료됨")
+        if not a["fut"].done():
+            a["fut"].set_result(d.allow)
+        return {"ok": True}
 
     @app.post("/api/conversations/{cid}/stop", dependencies=[api])
     async def stop(cid: int):

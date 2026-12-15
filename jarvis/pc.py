@@ -1,0 +1,107 @@
+"""PC 작업 모드: 대화로 시키면 Claude가 PC에서 직접 수행. 위험한 작업만 사용자 승인(허용/거부)을 받는다."""
+import re
+from pathlib import Path
+from typing import AsyncIterator, Awaitable, Callable
+
+from .config import find_claude
+
+PC_SYSTEM = """당신은 사용자의 Windows PC에서 직접 작업하는 Jarvis 비서입니다.
+- 사용자가 '설정해줘/열어줘/설치해줘/정리해줘'처럼 요청하면 방법을 안내하지 말고 **직접 수행**하세요(PowerShell/명령/파일 도구 사용). 사용자에게 시키지 마세요.
+- 작업 전에 현재 상태를 먼저 확인(읽기)하고, 한 번에 필요한 만큼만 변경합니다.
+- 되돌리기 어려운 작업(삭제, 레지스트리/시스템 설정 변경, 설치/제거)은 도구 승인 창에 맡기면 사용자가 허용/거부합니다. 거부되면 대안을 제시하거나 멈추세요.
+- 끝나면 무엇을 했고 결과가 어떤지 짧게 보고하세요. 실패하면 솔직히 원인을 말하세요.
+- 마이크/음성은 직접 들을 수 없고, 입력은 화면의 텍스트(음성 인식 결과 포함)로 받습니다.
+- 현재 작업 폴더: {cwd}"""
+
+READ_TOOLS = {"Read", "Glob", "Grep", "LS", "TodoWrite", "WebSearch", "WebFetch"}
+SHELLS = {"Bash", "PowerShell"}
+SAFE_WORDS = {"ls", "dir", "cat", "type", "echo", "where", "which", "pwd", "whoami", "hostname", "systeminfo", "ipconfig",
+              "tasklist", "date", "time", "ver", "set", "path", "findstr", "find", "head", "tail", "wc", "tree", "ping",
+              "nslookup", "netstat", "python", "python3", "pip", "node", "npm", "git", "claude", "winget", "reg", "wmic"}
+SAFE_SUBCMD = {"pip": {"list", "show", "--version", "freeze"}, "npm": {"list", "ls", "--version", "-v"},
+               "git": {"status", "log", "diff", "show", "--version", "branch"}, "winget": {"list", "search", "show", "--version"},
+               "reg": {"query"}, "python": {"--version", "-V"}, "python3": {"--version", "-V"}, "node": {"--version", "-v"},
+               "claude": {"--version", "-v"}, "wmic": {"/?"}}
+DENY = [
+    r"\bformat\s+[a-z]:", r"\bdiskpart\b", r"\bbcdedit\b", r"\bcipher\s+/w", r"\bmkfs\b", r"\bdd\s+if=",
+    r"rm\s+-[a-z]*r[a-z]*f?[a-z]*\s+(/|~|\$home|c:[\\/]?\s*$)", r"\brd\s+/s\s+/q\s+c:[\\/]?\s*$",
+    r"remove-item\b[^|;]*\s-recurse[^|;]*\s+['\"]?c:[\\/]+['\"]?\s*$", r"del\s+/[a-z]*\s+/[a-z]*\s+c:[\\/]+\*",
+    r"reg\s+delete\s+hk(lm|cr)\b", r"\bclear-disk\b", r"\bformat-volume\b",
+]
+SPLIT = re.compile(r"&&|\|\||;|\||\n")
+
+
+def classify(tool: str, inp: dict) -> str:
+    """'allow'(자동 허용) | 'ask'(사용자 승인) | 'deny'(무조건 거부)"""
+    if tool in READ_TOOLS:
+        return "allow"
+    if tool in SHELLS:
+        cmd = str(inp.get("command", ""))
+        low = cmd.lower()
+        if any(re.search(p, low) for p in DENY):
+            return "deny"
+        if re.search(r"(^|[^-<>])>{1,2}(?!&)|\bout-file\b|\bset-content\b|\bremove-\w+|\binstall\b|\buninstall\b|\bdel\b|\brm\b|\bstart-process\b|\bset-\w+", low):
+            return "ask"
+        for seg in SPLIT.split(cmd):
+            toks = seg.strip().split()
+            if not toks:
+                continue
+            w = toks[0].lower().strip("&.\\\"'")
+            if w.startswith("get-") or w in ("select-object", "where-object", "sort-object", "format-table", "format-list", "measure-object", "out-string"):
+                continue
+            if w in SAFE_WORDS:
+                subs = SAFE_SUBCMD.get(w)
+                if subs is None or (len(toks) > 1 and toks[1].lower() in subs):
+                    continue
+            return "ask"
+        return "allow"
+    return "ask"  # Write/Edit 등
+
+
+def summarize(tool: str, inp: dict) -> str:
+    if tool in SHELLS:
+        return str(inp.get("command", ""))[:600]
+    return f"{tool}: " + str(inp.get("file_path") or inp.get("path") or inp)[:300]
+
+
+Ask = Callable[[str, str], Awaitable[bool]]
+
+
+class PCAgent:
+    async def stream(self, model: str, prompt: str, cwd: Path, ask: Ask) -> AsyncIterator[str]:
+        from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, PermissionResultAllow,
+                                      PermissionResultDeny, ResultMessage, StreamEvent, TextBlock, ToolUseBlock)
+
+        async def can_use_tool(tool, inp, ctx):
+            c = classify(tool, inp)
+            if c == "allow":
+                return PermissionResultAllow()
+            if c == "deny":
+                return PermissionResultDeny(message="위험한 작업이라 허용되지 않습니다.")
+            if await ask(tool, summarize(tool, inp)):
+                return PermissionResultAllow()
+            return PermissionResultDeny(message="사용자가 거부했습니다. 다른 방법을 제안하거나 멈추세요.")
+
+        opts = ClaudeAgentOptions(
+            model=model, cwd=str(cwd), max_turns=40, permission_mode="default", can_use_tool=can_use_tool,
+            include_partial_messages=True, cli_path=find_claude(),
+            system_prompt={"type": "preset", "preset": "claude_code", "append": PC_SYSTEM.format(cwd=cwd)})
+        got, final = False, ""
+        async with ClaudeSDKClient(options=opts) as client:
+            await client.query(prompt)
+            async for m in client.receive_response():
+                if isinstance(m, StreamEvent):
+                    ev = m.event or {}
+                    d = ev.get("delta") or {}
+                    if ev.get("type") == "content_block_delta" and d.get("type") == "text_delta":
+                        got = True
+                        yield d.get("text", "")
+                elif isinstance(m, AssistantMessage):
+                    final = "".join(b.text for b in m.content if isinstance(b, TextBlock))
+                    for b in m.content:
+                        if isinstance(b, ToolUseBlock):
+                            yield f"\n\n🔧 {b.name}: {summarize(b.name, b.input)[:200]}\n\n"
+                elif isinstance(m, ResultMessage) and m.is_error:
+                    raise RuntimeError(m.result or "Claude 오류")
+        if not got and final:
+            yield final
