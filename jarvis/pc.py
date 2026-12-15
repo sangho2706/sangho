@@ -31,6 +31,29 @@ DENY = [
 SPLIT = re.compile(r"&&|\|\||;|\||\n")
 
 
+SAFE_CMDLET = re.compile(r"^(get|select|where|sort|format|measure|group|out-string|convertto-json|convertto-csv|compare|test|resolve|split|join)-?", re.I)
+SAFE_STATIC = {"math", "datetime", "string", "convert", "environment", "timespan"}
+
+
+def _ps_readonly(cmd: str) -> bool:
+    """긴 PowerShell 조회 명령(Get-*/Select/Sort/Format + 계산식)을 읽기 전용으로 판별."""
+    cmdlets = re.findall(r"\b([A-Za-z]+-[A-Za-z]+)\b", cmd)
+    cmdlets = [c for c in cmdlets if c[0].isalpha() and c.split("-")[0].lower() in {
+        "get", "select", "where", "sort", "format", "measure", "group", "out", "convertto", "compare", "test", "resolve", "split", "join",
+        "set", "remove", "new", "start", "stop", "invoke", "add", "clear", "copy", "move", "rename", "restart", "enable", "disable",
+        "install", "uninstall", "import", "export", "write", "register", "unregister", "update", "reset", "send", "push", "pop"}]
+    if not cmdlets or not all(SAFE_CMDLET.match(c) or c.lower() in ("out-string", "foreach-object") for c in cmdlets):
+        return False
+    if any(c.lower().startswith(("out-file",)) for c in cmdlets):
+        return False
+    for st in re.findall(r"\[([A-Za-z.]+)\]::", cmd):
+        if st.lower() not in SAFE_STATIC:
+            return False
+    if re.search(r"\b(iex|invoke-expression|start-process|add-type|new-object|\.invoke\(|downloadstring|-encodedcommand)\b", cmd, re.I):
+        return False
+    return True
+
+
 def classify(tool: str, inp: dict) -> str:
     """'allow'(자동 허용) | 'ask'(사용자 승인) | 'deny'(무조건 거부)"""
     if tool in READ_TOOLS:
@@ -42,6 +65,8 @@ def classify(tool: str, inp: dict) -> str:
             return "deny"
         if re.search(r"(^|[^-<>])>{1,2}(?!&)|\bout-file\b|\bset-content\b|\bremove-\w+|\binstall\b|\buninstall\b|\bdel\b|\brm\b|\bstart-process\b|\bset-\w+", low):
             return "ask"
+        if tool == "PowerShell" and _ps_readonly(cmd):
+            return "allow"
         for seg in SPLIT.split(cmd):
             toks = seg.strip().split()
             if not toks:

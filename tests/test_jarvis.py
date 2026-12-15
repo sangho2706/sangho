@@ -266,6 +266,11 @@ def test_doctor_codes(monkeypatch):
 @pytest.mark.parametrize("cmd,exp", [
     ("Get-ChildItem C:\\Users", "allow"), ("dir", "allow"), ("python --version", "allow"), ("git status", "allow"),
     ("Get-Process | Sort-Object CPU", "allow"),
+    ("Get-Process | Sort-Object CPU -Descending | Select-Object -First 8 Name,Id,@{n='CPU(s)';e={[math]::Round($_.CPU,1)}},@{n='MB';e={[math]::Round($_.WorkingSet64/1MB)}} | Format-Table -AutoSize; Get-CimInstance Win32_OperatingSystem | Select-Object @{n='FreeMB';e={[math]::Round($_.FreePhysicalMemory/1KB)}}", "allow"),
+    ("Get-Process | ForEach-Object { Stop-Process -Id $_.Id }", "ask"),
+    ("Get-Content a.txt | Out-File b.txt", "ask"),
+    ("Get-Item x; [System.IO.File]::Delete('a')", "ask"),
+    ("Get-Date; Remove-Item a.txt", "ask"),
     ("Set-ItemProperty -Path HKCU:\\x -Name a -Value 1", "ask"), ("winget install foo", "ask"), ("echo hi > a.txt", "ask"),
     ("del a.txt", "ask"), ("pip install requests", "ask"), ("Start-Process notepad", "ask"),
     ("format c:", "deny"), ("rm -rf /", "deny"), ("diskpart", "deny"), ("reg delete HKLM\\Software /f", "deny")])
