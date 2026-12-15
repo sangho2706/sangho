@@ -1,6 +1,7 @@
 import asyncio
 import functools
 import json
+import logging
 import os
 import secrets
 import shutil
@@ -216,7 +217,9 @@ def create_app(db_path=None, chat=None, agent=None, token=None) -> FastAPI:
             raise
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, ChatError) else f"{type(e).__name__}: {e}"
-            db.update("messages", mid, content=buf, status="error")
+            logging.getLogger("jarvis").exception("chat 오류")
+            print(f"[Jarvis 대화 오류] {msg}", flush=True)
+            db.update("messages", mid, content=(buf + "\n\n" if buf else "") + "⚠ " + msg, status="error")
             bus.publish({"type": "chat.error", "conv_id": cid, "msg_id": mid, "error": msg})
         finally:
             streaming.pop(cid, None)

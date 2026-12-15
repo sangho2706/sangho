@@ -164,7 +164,7 @@ async function chatTab(body, p, cid) {
   body.innerHTML = `<div class="chat"><div class="row" style="padding:8px 14px;border-bottom:1px solid var(--line)">
     <select id="cv" class="grow">${convs.map(x => `<option value="${x.id}" ${x.id === cid ? "selected" : ""}>${esc(x.title)}</option>`).join("")}</select>
     <button id="nc">＋</button><button id="spec" class="pri">📋 명세서</button></div>
-    <div class="msgs">${c.messages.map(m => `<div class="m ${m.role} ${m.status === "error" ? "err" : ""}" data-mid="${m.id}" data-raw="${esc(m.content)}">${md(m.content) || (m.status === "streaming" ? "…" : "")}${m.status === "error" ? '<div class="mut">⚠ 중단/오류</div>' : ""}</div>`).join("") || `<p class="mut">이 프로젝트에 대해 무엇이든 이야기하세요. 정리가 되면 [명세서]로 작업을 만들 수 있습니다.</p>`}</div>
+    <div class="msgs">${c.messages.map(m => `<div class="m ${m.role} ${m.status === "error" ? "err" : ""}" data-mid="${m.id}" data-raw="${esc(m.content)}">${md(m.content) || (m.status === "streaming" ? "…" : "")}${m.status === "error" && !m.content ? '<div class="mut">⚠ 중단/오류</div>' : ""}</div>`).join("") || `<p class="mut">이 프로젝트에 대해 무엇이든 이야기하세요. 정리가 되면 [명세서]로 작업을 만들 수 있습니다.</p>`}</div>
     <div class="composer"><textarea id="in" rows="1" placeholder="메시지 (Ctrl+Enter 전송)"></textarea><button class="pri" id="send">${streaming ? "■" : "전송"}</button></div></div>`;
   scrollMsgs();
   $("#cv").onchange = e => location.hash = `#/p/${p.id}/chat/${e.target.value}`;
