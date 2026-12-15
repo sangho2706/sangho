@@ -1,0 +1,28 @@
+name: Build Android APK
+on:
+  push:
+    paths: ["android/**", ".github/workflows/android-apk.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - name: Build debug APK
+        run: gradle -p android assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish to release (폰에서 바로 받기)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk Jarvis.apk
+          gh release delete apk-latest -y --cleanup-tag || true
+          gh release create apk-latest Jarvis.apk --title "Jarvis APK (latest)" --notes "자동 빌드된 디버그 APK. 폰에서 내려받아 설치하세요." --prerelease
