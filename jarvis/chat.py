@@ -130,8 +130,10 @@ class SubscriptionChat:
     def _opts(self, model, system):
         import tempfile
         from claude_agent_sdk import ClaudeAgentOptions
+        import shutil
         return ClaudeAgentOptions(model=model, system_prompt=system, max_turns=1, cwd=tempfile.gettempdir(),
-                                  disallowed_tools=NO_TOOLS, include_partial_messages=True)
+                                  disallowed_tools=NO_TOOLS, include_partial_messages=True,
+                                  cli_path=shutil.which("claude"))  # 로그인한 그 claude를 사용(없으면 SDK 내장)
 
     async def _run(self, model, system, prompt) -> AsyncIterator[str]:
         try:

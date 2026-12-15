@@ -50,6 +50,7 @@ class SDKAgent:
             permission_mode="plan" if readonly else "acceptEdits",
             can_use_tool=can_use_tool,
             system_prompt={"type": "preset", "preset": "claude_code", "append": RULES},
+            cli_path=__import__("shutil").which("claude"),
         )
         async with ClaudeSDKClient(options=opts) as client:
             await client.query(prompt)
