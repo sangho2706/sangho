@@ -81,12 +81,21 @@ function onEvent(ev) {
 // 호출어(“자비스”) 뒤의 말만 명령으로 보낸다. 호출어 없는 대화는 전송/처리하지 않는다(토큰 사용 없음).
 function startWake(SR) {
   if (S.rec) return; let armedUntil = 0;
-  const rec = S.rec = new SR(); rec.lang = "ko-KR"; rec.continuous = true; rec.interimResults = false;
+  const rec = S.rec = new SR(); rec.lang = "ko-KR"; rec.continuous = true; rec.interimResults = true;
+  rec.onstart = () => cap("🟢 듣는 중… 말씀하세요");
   rec.onresult = e => {
     for (let i = e.resultIndex; i < e.results.length; i++) {
-      if (!e.results[i].isFinal) continue; const t = e.results[i][0].transcript.trim();
+      const t = e.results[i][0].transcript.trim();
+      if (!e.results[i].isFinal) { cap("🎤 " + t + " …"); continue; }
+      cap("✅ 들림: " + t);
+      if (S.wakeMode === "all") {  // 필터 없이 들린 말 전부 처리
+        const cmd = t.replace(/^(자비스|쟈비스|제이비스|jarvis)[\s,.!?]*/i, "").trim();
+        if (cmd.length >= 2 && !(S.lastCmd === cmd && Date.now() - S.lastAt < 4000)) { S.lastCmd = cmd; S.lastAt = Date.now(); window._jvSend?.(cmd); }
+        continue;
+      }
       if (S.wakeMode === "always") {  // 호출어 없이 계속 대기: 명령처럼 들리는 말만 처리
         const cmd = t.replace(/^(자비스|쟈비스|제이비스|jarvis)[\s,.!?]*/i, "").trim();
+        if (!looksLikeCommand(cmd)) cap("🙈 명령으로 안 들려 무시: " + t);
         if (looksLikeCommand(cmd) && !(S.lastCmd === cmd && Date.now() - S.lastAt < 4000)) { S.lastCmd = cmd; S.lastAt = Date.now(); toast("🎤 " + cmd); window._jvSend?.(cmd); }
         continue;
       }
@@ -96,8 +105,8 @@ function startWake(SR) {
       else if (Date.now() < armedUntil) { armedUntil = 0; toast("🎤 " + t); window._jvSend?.(t); }
     }
   };
-  rec.onerror = e => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { S.wakeOn = false; localStorage.setItem("jv_wake", "0"); toast("마이크 권한이 필요합니다 (PC 브라우저 localhost 에서만 동작)"); } };
-  rec.onend = () => { S.rec = null; if (S.wakeOn) setTimeout(() => startWake(SR), 400); };
+  rec.onerror = e => { if (e.error === "no-speech") { cap("🟢 듣는 중… (소리가 안 들려요 — 마이크 입력 확인)"); return; } if (e.error === "not-allowed" || e.error === "service-not-allowed") { S.wakeOn = false; S.wakeMode = "off"; localStorage.setItem("jv_wakemode", "off"); cap("🔴 마이크 사용 불가: " + e.error); toast("마이크 권한이 필요합니다 (PC 브라우저의 127.0.0.1 주소에서만 동작)"); } };
+  rec.onend = () => { S.rec = null; cap(S.wakeOn ? "🔄 다시 연결 중…" : ""); if (S.wakeOn) setTimeout(() => startWake(SR), 400); };
   try { rec.start(); } catch (_) { S.rec = null; }
 }
 // 잡담/주변 소리를 걸러 내기 위한 간단한 필터(명령·요청·질문 어미가 있고 너무 짧지 않은 말)
@@ -105,6 +114,7 @@ function looksLikeCommand(t) {
   if (t.length < 3 || t.length > 200) return false;
   return /(해\s*줘|해줘|해\s*주세요|줘|주세요|해봐|해라|하자|켜|꺼|열어|닫아|찾아|알려|보여|만들|바꿔|변경|설정|설치|삭제|지워|실행|정리|확인|읽어|써\s*줘|해$|요\?$|까\?$|니\?$|나\?$|뭐|어디|언제|왜|어떻게|\?)/.test(t);
 }
+const cap = t => { const c = document.getElementById("cap"); if (c) c.textContent = t; };
 function stopWake() { S.wakeOn = false; const r = S.rec; S.rec = null; try { r?.stop(); } catch (_) { } }
 const shownApprovals = new Set();
 function showApproval(ev) {
@@ -221,7 +231,7 @@ async function chatTab(body, p, cid) {
     <select id="cv" class="grow">${convs.map(x => `<option value="${x.id}" ${x.id === cid ? "selected" : ""}>${esc(x.title)}</option>`).join("")}</select>
     <button id="nc">＋</button><button id="spec" class="pri">📋 명세서</button></div>
     <div class="row" style="padding:6px 14px;border-bottom:1px solid var(--line)"><label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--tx)"><input type="checkbox" id="pcm" style="width:auto"> 💻 PC 작업 모드 <span class="mut">(켜면 Claude가 이 PC에서 직접 실행 · 위험한 작업은 허용 확인)</span></label>
-    <button id="wake" class="ghost" style="display:none">🎧 호출어 듣기: 꺼짐</button></div>
+    <button id="wake" class="ghost" style="display:none">🎧 호출어 듣기: 꺼짐</button><span id="cap" class="mut grow"></span></div>
     <div class="msgs">${c.messages.map(m => `<div class="m ${m.role} ${m.status === "error" ? "err" : ""}" data-mid="${m.id}" data-raw="${esc(m.content)}">${md(m.content) || (m.status === "streaming" ? "…" : "")}${m.status === "error" && !m.content ? '<div class="mut">⚠ 중단/오류</div>' : ""}</div>`).join("") || `<p class="mut">이 프로젝트에 대해 무엇이든 이야기하세요. 정리가 되면 [명세서]로 작업을 만들 수 있습니다.</p>`}</div>
     <div class="composer"><textarea id="in" rows="1" placeholder="메시지 (Ctrl+Enter 전송)"></textarea><button id="mic" title="음성 입력" style="display:none">🎤</button><button class="pri" id="send">${streaming ? "■" : "전송"}</button></div></div>`;
   scrollMsgs();
@@ -241,10 +251,10 @@ async function chatTab(body, p, cid) {
       rec.onerror = e => toast("음성 인식 오류: " + e.error + (e.error === "not-allowed" ? " (마이크 권한/보안 연결 필요)" : ""));
       rec.onend = () => { rec = null; mic.textContent = "🎤"; }; rec.start(); }; }
   window._jvSend = t => { if (streaming) return; $("#in").value = t; send(); };
-  if (SR) { const wb = $("#wake"); wb.style.display = ""; const LABEL = { off: "🎧 음성 대기: 꺼짐", wake: "🎧 음성 대기: 호출어(“자비스, …”)", always: "🎧 음성 대기: 항상(명령만 처리)" };
+  if (SR) { const wb = $("#wake"); wb.style.display = ""; const LABEL = { off: "🎧 음성 대기: 꺼짐", wake: "🎧 음성 대기: 호출어(“자비스, …”)", always: "🎧 음성 대기: 항상(명령처럼 들리는 말만)", all: "🎧 음성 대기: 항상(들리는 말 전부 처리)" };
     const paint = () => wb.textContent = LABEL[S.wakeMode];
     S.wakeMode = localStorage.getItem("jv_wakemode") || "off"; paint();
-    wb.onclick = () => { S.wakeMode = { off: "wake", wake: "always", always: "off" }[S.wakeMode]; localStorage.setItem("jv_wakemode", S.wakeMode); paint();
+    wb.onclick = () => { S.wakeMode = { off: "wake", wake: "always", always: "all", all: "off" }[S.wakeMode]; localStorage.setItem("jv_wakemode", S.wakeMode); paint();
       S.wakeOn = S.wakeMode !== "off"; S.wakeOn ? startWake(SR) : stopWake(); };
     if (S.wakeMode !== "off") { S.wakeOn = true; startWake(SR); } }
   $("#send").onclick = send; $("#in").onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); };
