@@ -230,7 +230,14 @@ def create_app(db_path=None, chat=None, agent=None, token=None) -> FastAPI:
         except Exception:  # noqa: BLE001
             pass
         recent = db.q("SELECT title,status,summary FROM tasks WHERE project_id=? ORDER BY id DESC LIMIT 6", (pid,))
-        return await context.build(p, recent, branch)
+        st = db.settings()
+        info = (f"[Jarvis 앱 정보] 이 대화는 사용자의 PC에서 도는 Jarvis 앱 안에서 이루어집니다. "
+                f"Claude 연결 방식: {'API 키(사용량만큼 별도 과금)' if os.environ.get('ANTHROPIC_API_KEY') else 'PC에 로그인된 Claude 구독(API 과금 없음, 구독 한도 사용)'}. "
+                f"대화 모델 {st['chat_model']}, 구현 모델 기본 {st['impl_model']}, effort {st['effort']}. "
+                f"구현은 격리된 브랜치에서 이루어지고 사용자가 diff를 승인해야 반영됩니다. "
+                f"당신이 볼 수 있는 것은 이 앱에 연결된 프로젝트 폴더 정보와 이 대화뿐이며, 사용자가 Claude 앱/웹에서 나눈 다른 대화는 볼 수 없습니다. "
+                f"'이 프로그램'이 Jarvis 앱을 뜻할 때는 위 정보를 근거로 답하세요.\n\n")
+        return info + await context.build(p, recent, branch)
 
     async def run_chat(cid, mid, pid, model):
         buf, last = "", time.time()
