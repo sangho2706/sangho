@@ -333,7 +333,7 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
         rt = {p["id"]: [t["title"] for t in db.q("SELECT title FROM tasks WHERE project_id=? ORDER BY id DESC LIMIT 4", (p["id"],))] for p in ps}
         cur = next((p["name"] for p in ps if p["id"] == c["project_id"]), "없음")
         try:
-            r = await chat.pick_project(model, projects_text(ps, rt), cur, convo, {p["id"] for p in ps})
+            r = await chat.pick_project("claude-haiku-5-5", projects_text(ps, rt), cur, convo, {p["id"] for p in ps})  # 판별은 가벼운 모델로(사용량 절약)
         except Exception as e:  # noqa: BLE001
             logging.getLogger("jarvis").warning("프로젝트 추측 실패: %s", e)
             return res
@@ -414,6 +414,10 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
             if "not logged in" in msg.lower():
                 from .doctor import MARK
                 MARK.unlink(missing_ok=True)  # 다음 실행 때 로그인 점검을 다시 하도록
+            low = msg.lower()
+            if "weekly limit" in low or "usage limit" in low or "rate limit" in low or "hit your" in low:
+                msg += ("\n\nClaude 구독 사용 한도에 도달했어요. 한도는 Claude 앱·Claude Code·Jarvis가 함께 씁니다. 초기화 시각 이후에 다시 시도하거나, "
+                        "PC에 ANTHROPIC_API_KEY를 설정해 API(사용량만큼 과금)로 쓸 수 있어요.")
             print(f"[Jarvis 대화 오류] {msg}", flush=True)
             db.update("messages", mid, content=(buf + "\n\n" if buf else "") + "⚠ " + msg, status="error")
             bus.publish({"type": "chat.error", "conv_id": cid, "msg_id": mid, "error": msg})
