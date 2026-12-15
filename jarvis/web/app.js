@@ -85,6 +85,11 @@ function startWake(SR) {
   rec.onresult = e => {
     for (let i = e.resultIndex; i < e.results.length; i++) {
       if (!e.results[i].isFinal) continue; const t = e.results[i][0].transcript.trim();
+      if (S.wakeMode === "always") {  // 호출어 없이 계속 대기: 명령처럼 들리는 말만 처리
+        const cmd = t.replace(/^(자비스|쟈비스|제이비스|jarvis)[\s,.!?]*/i, "").trim();
+        if (looksLikeCommand(cmd) && !(S.lastCmd === cmd && Date.now() - S.lastAt < 4000)) { S.lastCmd = cmd; S.lastAt = Date.now(); toast("🎤 " + cmd); window._jvSend?.(cmd); }
+        continue;
+      }
       const m = t.match(/(자비스|쟈비스|제이비스|jarvis)[\s,.!?]*(.*)$/i);
       if (m && m[2].trim()) { armedUntil = 0; toast("🎤 " + m[2].trim()); window._jvSend?.(m[2].trim()); }
       else if (m) { armedUntil = Date.now() + 8000; toast("🎧 네, 말씀하세요"); }
@@ -94,6 +99,11 @@ function startWake(SR) {
   rec.onerror = e => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { S.wakeOn = false; localStorage.setItem("jv_wake", "0"); toast("마이크 권한이 필요합니다 (PC 브라우저 localhost 에서만 동작)"); } };
   rec.onend = () => { S.rec = null; if (S.wakeOn) setTimeout(() => startWake(SR), 400); };
   try { rec.start(); } catch (_) { S.rec = null; }
+}
+// 잡담/주변 소리를 걸러 내기 위한 간단한 필터(명령·요청·질문 어미가 있고 너무 짧지 않은 말)
+function looksLikeCommand(t) {
+  if (t.length < 3 || t.length > 200) return false;
+  return /(해\s*줘|해줘|해\s*주세요|줘|주세요|해봐|해라|하자|켜|꺼|열어|닫아|찾아|알려|보여|만들|바꿔|변경|설정|설치|삭제|지워|실행|정리|확인|읽어|써\s*줘|해$|요\?$|까\?$|니\?$|나\?$|뭐|어디|언제|왜|어떻게|\?)/.test(t);
 }
 function stopWake() { S.wakeOn = false; const r = S.rec; S.rec = null; try { r?.stop(); } catch (_) { } }
 const shownApprovals = new Set();
@@ -231,9 +241,12 @@ async function chatTab(body, p, cid) {
       rec.onerror = e => toast("음성 인식 오류: " + e.error + (e.error === "not-allowed" ? " (마이크 권한/보안 연결 필요)" : ""));
       rec.onend = () => { rec = null; mic.textContent = "🎤"; }; rec.start(); }; }
   window._jvSend = t => { if (streaming) return; $("#in").value = t; send(); };
-  if (SR) { const wb = $("#wake"); wb.style.display = ""; const paint = () => wb.textContent = "🎧 호출어 듣기: " + (S.wakeOn ? "켜짐 (“자비스, …”)" : "꺼짐"); paint();
-    wb.onclick = () => { S.wakeOn = !S.wakeOn; localStorage.setItem("jv_wake", S.wakeOn ? "1" : "0"); paint(); S.wakeOn ? startWake(SR) : stopWake(); };
-    if (localStorage.getItem("jv_wake") === "1") { S.wakeOn = true; paint(); startWake(SR); } }
+  if (SR) { const wb = $("#wake"); wb.style.display = ""; const LABEL = { off: "🎧 음성 대기: 꺼짐", wake: "🎧 음성 대기: 호출어(“자비스, …”)", always: "🎧 음성 대기: 항상(명령만 처리)" };
+    const paint = () => wb.textContent = LABEL[S.wakeMode];
+    S.wakeMode = localStorage.getItem("jv_wakemode") || "off"; paint();
+    wb.onclick = () => { S.wakeMode = { off: "wake", wake: "always", always: "off" }[S.wakeMode]; localStorage.setItem("jv_wakemode", S.wakeMode); paint();
+      S.wakeOn = S.wakeMode !== "off"; S.wakeOn ? startWake(SR) : stopWake(); };
+    if (S.wakeMode !== "off") { S.wakeOn = true; startWake(SR); } }
   $("#send").onclick = send; $("#in").onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); };
   $("#spec").onclick = async () => {
     toast("명세서를 정리하는 중…"); const spec = await act(() => api(`/conversations/${cid}/spec`, "POST")); $("#toast").classList.remove("show"); if (spec) specModal(p, cid, spec);
