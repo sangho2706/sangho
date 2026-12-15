@@ -24,6 +24,17 @@ class FakeChat:
     async def memory(self, model, ctx, msgs, old):
         return old + "\n- 결정: hello"
 
+    async def pick_project(self, model, ptxt, current, convo, valid):
+        # 대화에 프로젝트 이름이 나오면 그 프로젝트를 추측(가짜 분류기)
+        import re
+        last = [l for l in convo.splitlines() if l.startswith("사용자:")][-1]
+        intent = "change" if "고쳐" in last or "추가" in last else ("pc" if "볼륨" in last else "chat")
+        ready = "구체" in last
+        for m in re.finditer(r"id=(\d+) 이름=(\S+)", ptxt):
+            if m.group(2) in last and int(m.group(1)) in valid:
+                return {"project_id": int(m.group(1)), "reason": f"'{m.group(2)}' 언급", "intent": intent, "ready": ready}
+        return {"project_id": None, "reason": "특정 프로젝트와 무관", "intent": intent, "ready": ready}
+
 
 class FakeAgent:
     async def run(self, *, cwd, model, effort, prompt, mode, max_turns, on_event):
@@ -365,3 +376,94 @@ def test_cancel_task_waiting_for_lock(tmp_path, monkeypatch):
         assert c.delete(f"/api/tasks/{t1['id']}").status_code == 200   # 실행 중 작업도 삭제(취소 포함)
         assert c.delete(f"/api/tasks/{t2['id']}").status_code == 200
         assert c.get(f"/api/projects/{p['id']}/tasks").json() == []
+
+
+def test_global_chat_guesses_and_user_can_override(env, tmp_path):
+    c, proj = env
+    other = tmp_path / "other"; other.mkdir()
+    p1 = c.post("/api/projects", json={"name": "alpha", "path": str(proj)}).json()
+    p2 = c.post("/api/projects", json={"name": "beta", "path": str(other)}).json()
+    conv = c.post("/api/conversations").json()
+    assert conv["project_id"] is None
+    def say(text):
+        c.post(f"/api/conversations/{conv['id']}/messages", json={"content": text})
+        for _ in range(60):
+            d = c.get(f"/api/conversations/{conv['id']}").json()
+            if d["messages"][-1]["status"] == "done":
+                return d
+            time.sleep(0.1)
+    d = say("beta 프로젝트 로그인 화면 고치자")
+    assert d["project_id"] == p2["id"] and "beta" in d["guess_reason"] and d["project_name"] == "beta"
+    d = say("잡담이야 오늘 날씨")                      # 무관하면 해제(None)
+    assert d["project_id"] is None
+    # 사용자가 직접 고정 → 이후 자동 추측이 덮어쓰지 않음
+    c.patch(f"/api/conversations/{conv['id']}", json={"project_id": p1["id"], "locked": True})
+    d = say("beta 얘기 다시")
+    assert d["project_id"] == p1["id"] and d["locked"] == 1
+    # 고정 해제 → 다시 자동 추측
+    c.patch(f"/api/conversations/{conv['id']}", json={"project_id": None, "locked": False})
+    d = say("beta 계속")
+    assert d["project_id"] == p2["id"]
+    # 프로젝트 없으면 명세서 불가, 있으면 가능
+    c.patch(f"/api/conversations/{conv['id']}", json={"project_id": None, "locked": True})
+    assert c.post(f"/api/conversations/{conv['id']}/spec").status_code == 400
+    assert len(c.get("/api/conversations").json()) == 1
+
+
+def _say(c, cid, text, mode="auto", n=80):
+    c.post(f"/api/conversations/{cid}/messages", json={"content": text, "mode": mode})
+    for _ in range(n):
+        d = c.get(f"/api/conversations/{cid}").json()
+        if d["messages"][-1]["status"] == "done" and d["messages"][-1]["role"] == "assistant":
+            return d
+        time.sleep(0.1)
+    raise AssertionError("no reply")
+
+
+def test_autonomous_flow_auto_then_review(env):
+    c, proj = env
+    p = c.post("/api/projects", json={"name": "alpha", "path": str(proj)}).json()
+    cid = c.post("/api/conversations").json()["id"]
+    d = _say(c, cid, "alpha 에 hello 파일 추가해줘 구체적으로")     # 대화만 했는데
+    assert d["project_id"] == p["id"]                                # 프로젝트 판별
+    tasks = c.get(f"/api/projects/{p['id']}/tasks").json()
+    assert len(tasks) == 1                                           # 작업 자동 생성
+    assert "작업 #" in d["messages"][-1]["content"]
+    t = wait(c, tasks[0]["id"], "review")                            # 구현·검증까지 자동
+    assert "통과" in t["test_result"] and not (proj / "hello.txt").exists()   # 병합은 사람 승인 대기
+    msgs = c.get(f"/api/conversations/{cid}").json()["messages"]
+    assert "구현이 끝났어요" in msgs[-1]["content"]                    # 대화에 완료 알림
+
+
+def test_autonomous_full_auto_merge(env):
+    c, proj = env
+    c.put("/api/settings", json={"autonomy": "full"})
+    p = c.post("/api/projects", json={"name": "alpha", "path": str(proj)}).json()
+    cid = c.post("/api/conversations").json()["id"]
+    _say(c, cid, "alpha 에 hello 파일 추가해줘 구체적으로")
+    tid = c.get(f"/api/projects/{p['id']}/tasks").json()[0]["id"]
+    wait(c, tid, "merged")
+    assert (proj / "hello.txt").read_text() == "hi\n"
+
+
+def test_not_ready_asks_and_suggest_mode_does_not_start(env):
+    c, proj = env
+    p = c.post("/api/projects", json={"name": "alpha", "path": str(proj)}).json()
+    cid = c.post("/api/conversations").json()["id"]
+    _say(c, cid, "alpha 뭔가 고쳐줘")                                  # 모호함(ready=False) → 작업 안 만듦
+    assert c.get(f"/api/projects/{p['id']}/tasks").json() == []
+    c.put("/api/settings", json={"autonomy": "suggest"})
+    _say(c, cid, "alpha 에 추가해줘 구체적으로")                        # 제안만 모드 → 작업 안 만듦
+    assert c.get(f"/api/projects/{p['id']}/tasks").json() == []
+    assert c.put("/api/settings", json={"autonomy": "x"}).status_code == 400
+
+
+def test_auto_routes_pc_intent(tmp_path):
+    class FakePC2:
+        async def stream(self, model, prompt, cwd, ask):
+            yield "PC에서 실행함"
+    app = create_app(db_path=tmp_path / "q.db", chat=FakeChat(), agent=FakeAgent(), token="tok", pc=FakePC2())
+    with TestClient(app, headers={"Authorization": "Bearer tok"}) as c:
+        cid = c.post("/api/conversations").json()["id"]
+        assert _say(c, cid, "볼륨 줄여줘")["messages"][-1]["content"] == "PC에서 실행함"   # 토글 없이 자동 라우팅
+        assert _say(c, cid, "그냥 얘기 하자", mode="chat")["messages"][-1]["content"].startswith("안녕")

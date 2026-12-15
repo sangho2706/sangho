@@ -31,6 +31,15 @@ class DB:
         self.lock = threading.Lock()
         with self.lock:
             self.conn.executescript(SCHEMA)
+            for col in ("guess_reason TEXT DEFAULT ''", "locked INTEGER DEFAULT 0"):
+                try:
+                    self.conn.execute(f"ALTER TABLE conversations ADD COLUMN {col}")
+                except sqlite3.OperationalError:
+                    pass  # 이미 있음
+            try:
+                self.conn.execute("ALTER TABLE tasks ADD COLUMN auto_merge INTEGER DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
             self.conn.commit()
 
     def q(self, sql, args=()):

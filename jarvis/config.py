@@ -18,6 +18,7 @@ DEFAULT_SETTINGS = {
     "max_turns": 60,
     "require_plan_approval": True,
     "fix_rounds": 2,
+    "autonomy": "auto",  # suggest=제안만 / auto=작업 자동 시작·diff 승인 후 병합 / full=테스트 통과 시 자동 병합
 }
 
 

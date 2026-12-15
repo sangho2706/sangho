@@ -75,6 +75,8 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
             raise HTTPException(400, "지원하지 않는 구현 모델")
         if "effort" in body and body["effort"] not in EFFORTS:
             raise HTTPException(400, "잘못된 effort")
+        if "autonomy" in body and body["autonomy"] not in ("suggest", "auto", "full"):
+            raise HTTPException(400, "잘못된 자율 수준")
         db.set_settings(body)
         return db.settings()
 
@@ -229,7 +231,32 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
     @app.post("/api/projects/{pid}/conversations", dependencies=[api])
     async def new_conv(pid: int):
         project_or_404(pid)
-        cid = db.x("INSERT INTO conversations(project_id,title,created) VALUES(?,?,?)", (pid, "새 대화", db.now()))
+        cid = db.x("INSERT INTO conversations(project_id,title,created,locked) VALUES(?,?,?,1)", (pid, "새 대화", db.now()))
+        return db.one("SELECT * FROM conversations WHERE id=?", (cid,))
+
+    @app.get("/api/conversations", dependencies=[api])
+    async def all_convs():
+        return db.q("SELECT c.*, p.name AS project_name FROM conversations c LEFT JOIN projects p ON p.id=c.project_id ORDER BY c.id DESC LIMIT 100")
+
+    @app.post("/api/conversations", dependencies=[api])
+    async def new_global_conv():
+        cid = db.x("INSERT INTO conversations(project_id,title,created,locked) VALUES(NULL,?,?,0)", ("새 대화", db.now()))
+        return db.one("SELECT * FROM conversations WHERE id=?", (cid,))
+
+    class ConvPatch(BaseModel):
+        project_id: int | None = None
+        locked: bool = True
+
+    @app.patch("/api/conversations/{cid}", dependencies=[api])
+    async def patch_conv(cid: int, b: ConvPatch):
+        """사용자가 프로젝트를 직접 지정/해제. locked=True면 자동 추측을 멈추고, False면 다시 자동 추측."""
+        if not db.one("SELECT id FROM conversations WHERE id=?", (cid,)):
+            raise HTTPException(404, "대화 없음")
+        if b.project_id is not None:
+            project_or_404(b.project_id)
+        reason = "사용자가 직접 지정" if b.locked and b.project_id is not None else ("프로젝트 없음(일반 대화)으로 지정" if b.locked else "자동 추측으로 되돌림")
+        db.update("conversations", cid, project_id=b.project_id, locked=int(b.locked), guess_reason=reason)
+        bus.publish({"type": "conv.project", "conv_id": cid, "project_id": b.project_id, "locked": b.locked, "reason": reason})
         return db.one("SELECT * FROM conversations WHERE id=?", (cid,))
 
     @app.delete("/api/conversations/{cid}", dependencies=[api])
@@ -244,13 +271,24 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
         if not c:
             raise HTTPException(404, "대화 없음")
         c["messages"] = db.q("SELECT * FROM messages WHERE conv_id=? ORDER BY id", (cid,))
+        pr = db.one("SELECT name FROM projects WHERE id=?", (c["project_id"],)) if c["project_id"] else None
+        c["project_name"] = pr["name"] if pr else None
         return c
 
     class Msg(BaseModel):
         content: str
-        mode: str = "chat"
+        mode: str = "auto"  # auto=Claude가 판단 / chat=대화만 / pc=PC 작업
+
+    async def overview_ctx():
+        ps = db.q("SELECT * FROM projects ORDER BY id DESC")
+        rt = {p["id"]: [t["title"] for t in db.q("SELECT title FROM tasks WHERE project_id=? ORDER BY id DESC LIMIT 4", (p["id"],))] for p in ps}
+        from .chat import projects_text
+        return ("[현재 특정 프로젝트가 정해지지 않은 일반 대화입니다. 사용자의 PC에 등록된 프로젝트 목록:]\n" + projects_text(ps, rt) +
+                "\n(대화가 어떤 프로젝트와 관련되면 그 프로젝트를 언급해 맥락을 맞추세요. 화면 오른쪽에 'Claude 추측 프로젝트'가 자동 표시됩니다.)")
 
     async def build_ctx(pid):
+        if pid is None:
+            return await overview_ctx()
         p = project_or_404(pid)
         branch = ""
         try:
@@ -281,14 +319,75 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
             approvals.pop(aid, None)
             bus.publish({"type": "approval.done", "id": aid})
 
-    async def run_chat(cid, mid, pid, model, mode="chat"):
+    async def infer_project(cid, model):
+        """대화 맥락으로 (1) 어떤 프로젝트 얘기인지 (2) 의도(대화/수정/PC작업)를 판별.
+        프로젝트는 사용자가 고정(locked)했으면 바꾸지 않는다. 실패해도 대화는 막지 않는다."""
+        c = db.one("SELECT * FROM conversations WHERE id=?", (cid,))
+        res = {"project_id": c["project_id"] if c else None, "intent": "chat", "ready": False, "reason": ""}
+        if not c:
+            return res
+        ps = db.q("SELECT * FROM projects ORDER BY id DESC")
+        rows = to_api_messages(db.q("SELECT * FROM messages WHERE conv_id=? AND status!='streaming' ORDER BY id", (cid,)))[-8:]
+        convo = "\n".join(("사용자: " if m["role"] == "user" else "Jarvis: ") + m["content"][:400] for m in rows)
+        from .chat import projects_text
+        rt = {p["id"]: [t["title"] for t in db.q("SELECT title FROM tasks WHERE project_id=? ORDER BY id DESC LIMIT 4", (p["id"],))] for p in ps}
+        cur = next((p["name"] for p in ps if p["id"] == c["project_id"]), "없음")
+        try:
+            r = await chat.pick_project(model, projects_text(ps, rt), cur, convo, {p["id"] for p in ps})
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger("jarvis").warning("프로젝트 추측 실패: %s", e)
+            return res
+        res.update(intent=r.get("intent", "chat"), ready=r.get("ready", False))
+        if c["locked"]:
+            return res
+        res["project_id"] = r["project_id"]
+        if r["project_id"] != c["project_id"] or r["reason"] != c["guess_reason"]:
+            db.update("conversations", cid, project_id=r["project_id"], guess_reason=r["reason"])
+            bus.publish({"type": "conv.project", "conv_id": cid, "project_id": r["project_id"], "locked": False, "reason": r["reason"]})
+        return res
+
+    HINT_START = ("\n\n[지시] 사용자의 요청을 이해한 대로 2~3줄로 정리해 확인하고, 이어서 격리된 브랜치에서 작업을 시작한다고 알리세요. "
+                  "아직 수정하지 않았으니 이미 고쳤다고 말하지 마세요. 군더더기 없이 짧게.")
+    HINT_ASK = ("\n\n[지시] 사용자는 프로젝트 수정을 원하지만 정보가 부족합니다. 구현 전에 꼭 필요한 것만 1~3개 질문하세요(선택지를 제시하면 좋음).")
+
+    async def start_auto_task(cid, pid, mid, model):
+        """대화 내용을 명세서로 정리하고 작업을 자동 시작한다. 미정 사항이 있으면 시작하지 않고 되묻는다."""
+        p = project_or_404(pid)
+        s = db.settings()
+        msgs = to_api_messages(db.q("SELECT * FROM messages WHERE conv_id=? AND id<=? ORDER BY id", (cid, mid)))
+        spec = await chat.spec(model, await build_ctx(pid), msgs)
+        oq = [q for q in (spec.get("open_questions") or []) if q]
+        row = db.one("SELECT content FROM messages WHERE id=?", (mid,))
+        if oq or not (spec.get("title") and spec.get("goal")):
+            add = "\n\n❓ 시작 전에 정해야 할 것:\n" + "\n".join(f"- {q}" for q in oq) if oq else "\n\n명세를 만들기에 정보가 부족해요. 조금 더 알려주세요."
+        else:
+            t = await orch.create(p, spec, cid, s["impl_model"], s["effort"], False, s["autonomy"] == "full")
+            add = f"\n\n🛠 작업 #{t['id']} 시작: {spec['title']}\n(격리된 브랜치에서 진행 · 모델 {s['impl_model']} / {s['effort']} · " + \
+                  ("검증 통과 시 자동 병합)" if s["autonomy"] == "full" else "끝나면 변경 내용을 확인해 주세요)")
+        db.update("messages", mid, content=row["content"] + add)
+        bus.publish({"type": "chat.delta", "conv_id": cid, "msg_id": mid, "text": add})
+
+    async def run_chat(cid, mid, pid, model, mode="auto"):
         buf, last = "", time.time()
         try:
+            pick = await infer_project(cid, model)
+            pid, intent = pick["project_id"], pick["intent"]
+            auto_on = mode == "auto"
+            eff = mode if mode in ("chat", "pc") else ("pc" if intent == "pc" else "chat")
+            autonomy = db.settings()["autonomy"]
+            auto_task = auto_on and intent == "change" and pick["ready"] and pid and autonomy != "suggest"
             ctx = await build_ctx(pid)
+            if auto_task:
+                ctx += HINT_START
+            elif auto_on and intent == "change" and not pick["ready"]:
+                ctx += HINT_ASK
+            elif auto_on and intent == "change" and autonomy == "suggest":
+                ctx += "\n\n[지시] 요청을 정리해 주고, 작업으로 진행하려면 '명세서' 버튼을 누르라고 안내하세요."
             rows = db.q("SELECT * FROM messages WHERE conv_id=? AND id<? ORDER BY id", (cid, mid))
-            if mode == "pc":
+            if eff == "pc":
                 msgs = to_api_messages(rows)
-                stream = pc.stream(model, transcript(msgs), Path(project_or_404(pid)["path"]), lambda t, s: ask_user(cid, t, s))
+                cwd = Path(project_or_404(pid)["path"]) if pid else Path.home()
+                stream = pc.stream(model, transcript(msgs), cwd, lambda t, s: ask_user(cid, t, s))
             else:
                 stream = chat.stream(model, ctx, to_api_messages(rows))
             async for delta in stream:
@@ -298,6 +397,13 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
                     db.update("messages", mid, content=buf)
                     last = time.time()
             db.update("messages", mid, content=buf, status="done")
+            if auto_task:
+                try:
+                    await start_auto_task(cid, pid, mid, model)
+                except Exception as e:  # noqa: BLE001
+                    logging.getLogger("jarvis").exception("자동 작업 시작 실패")
+                    msg = f"\n\n⚠ 작업을 자동으로 시작하지 못했습니다: {e}"
+                    db.update("messages", mid, content=buf + msg)
             bus.publish({"type": "chat.done", "conv_id": cid, "msg_id": mid})
         except asyncio.CancelledError:
             db.update("messages", mid, content=buf, status="error")
@@ -313,6 +419,19 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
             bus.publish({"type": "chat.error", "conv_id": cid, "msg_id": mid, "error": msg})
         finally:
             streaming.pop(cid, None)
+
+    def notify_task(t):
+        """작업 상태가 사람의 확인이 필요하거나 끝났을 때, 시작한 대화에 알림 메시지를 남긴다."""
+        if not t.get("conv_id") or not db.one("SELECT id FROM conversations WHERE id=?", (t["conv_id"],)):
+            return
+        txt = {"plan_review": f"📝 작업 #{t['id']} '{t['title']}' 계획이 나왔어요. 확인하고 승인해 주세요.",
+               "review": f"✅ 작업 #{t['id']} '{t['title']}' 구현이 끝났어요. 변경 내용을 확인하고 병합해 주세요.",
+               "merged": f"🎉 작업 #{t['id']} '{t['title']}' 이(가) 프로젝트에 반영(병합)됐어요.",
+               "failed": f"⚠ 작업 #{t['id']} '{t['title']}' 이(가) 실패했어요: {(t.get('error') or '')[:150]}"}[t["status"]]
+        mid = db.x("INSERT INTO messages(conv_id,role,content,status,created) VALUES(?,?,?,?,?)", (t["conv_id"], "assistant", txt, "done", db.now()))
+        bus.publish({"type": "chat.done", "conv_id": t["conv_id"], "msg_id": mid})
+
+    orch.on_status = notify_task
 
     @app.post("/api/conversations/{cid}/messages", dependencies=[api])
     async def send(cid: int, m: Msg):
@@ -330,7 +449,7 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
         mid = db.x("INSERT INTO messages(conv_id,role,content,status,created) VALUES(?,?,?,?,?)",
                    (cid, "assistant", "", "streaming", now))
         model = db.settings()["chat_model"]
-        streaming[cid] = asyncio.create_task(run_chat(cid, mid, c["project_id"], model, "pc" if m.mode == "pc" else "chat"))
+        streaming[cid] = asyncio.create_task(run_chat(cid, mid, c["project_id"], model, m.mode if m.mode in ("auto", "chat", "pc") else "auto"))
         return {"user_id": uid, "assistant_id": mid}
 
     @app.get("/api/approvals", dependencies=[api])
@@ -368,6 +487,8 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
         c, msgs = await conv_msgs(cid)
         if not msgs:
             raise ValueError("대화 내용이 없습니다.")
+        if not c["project_id"]:
+            raise ValueError("어떤 프로젝트의 작업인지 정해지지 않았습니다. 오른쪽 '프로젝트'에서 선택해 주세요.")
         try:
             return await chat.spec(db.settings()["chat_model"], await build_ctx(c["project_id"]), msgs)
         except ChatError as e:
@@ -377,6 +498,8 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
     @guarded
     async def make_memory(cid: int):
         c, msgs = await conv_msgs(cid)
+        if not c["project_id"]:
+            raise ValueError("어떤 프로젝트인지 정해지지 않았습니다. 오른쪽 '프로젝트'에서 선택해 주세요.")
         p = project_or_404(c["project_id"])
         try:
             return {"memory": await chat.memory(db.settings()["chat_model"], await build_ctx(p["id"]), msgs, p["memory"])}

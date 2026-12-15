@@ -27,6 +27,7 @@ const fmt = ts => new Date(ts * 1000).toLocaleString("ko-KR", { month: "numeric"
 function md(src) {
   const blocks = []; let s = esc(src).replace(/```(\w*)\n?([\s\S]*?)```/g, (_, l, c) => { blocks.push(`<pre><code>${c}</code></pre>`); return `\u0000${blocks.length - 1}\u0000`; });
   s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
+  s = s.replace(/작업 #(\d+)/g, '<a href="#/t/$1" style="color:var(--acc)">작업 #$1</a>');
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => blocks[i]);
 }
 const chip = st => { const [t, c] = STATUS[st] || [st, ""]; return `<span class="chip ${c}">${t}</span>`; };
@@ -38,9 +39,9 @@ async function route() {
   if (!S.token) return loginView(app);
   if (!S.state) { try { S.state = await api("/state"); connect(); } catch (e) { return loginView(app, e.message); } }
   const p = location.hash.slice(1).split("/").filter(Boolean);
-  if (p[0] === "p" && p[1]) return projectView(app, +p[1], p[2] || "chat", p[3] ? +p[3] : null);
+  if (p[0] === "p" && p[1]) return projectView(app, +p[1], p[2] === "memory" ? "memory" : "tasks");
   if (p[0] === "t" && p[1]) return taskView(app, +p[1]);
-  return homeView(app);
+  return homeView(app, p[0] === "c" && p[1] ? +p[1] : null);
 }
 
 function loginView(app, err = "") {
@@ -66,8 +67,10 @@ function onEvent(ev) {
     if (el) { S.chatStream[ev.msg_id] = (S.chatStream[ev.msg_id] || el.dataset.raw || "") + ev.text; el.dataset.raw = S.chatStream[ev.msg_id]; el.innerHTML = md(S.chatStream[ev.msg_id]); scrollMsgs(); }
   } else if (ev.type === "chat.done" || ev.type === "chat.error") {
     if (ev.error) toast("⚠ " + ev.error);
-    if (document.querySelector(`[data-mid="${ev.msg_id}"]`)) route();
+    if (document.querySelector(`[data-mid="${ev.msg_id}"]`) || (S.cur && S.cur.cid === ev.conv_id && $("#side"))) route();
     if (ev.type === "chat.done") notify("Jarvis", "답변이 도착했습니다");
+  } else if (ev.type === "conv.project") {
+    if (S.cur && S.cur.cid === ev.conv_id) { Object.assign(S.cur.conv, { project_id: ev.project_id, locked: ev.locked ? 1 : 0, guess_reason: ev.reason }); renderSide(); }
   } else if (ev.type === "approval.request") { showApproval(ev);
   } else if (ev.type === "approval.done") { document.getElementById("ap_" + ev.id)?.remove();
   } else if (ev.type === "task.deleted") { if (location.hash.startsWith(`#/p/${ev.project_id}/tasks`)) route();
@@ -149,26 +152,90 @@ function head(title, back, extra = "") {
 function bindCfg() { const b = $("#cfg"); if (b) b.onclick = settingsModal; }
 
 // ---------- 홈(프로젝트 목록)
-async function homeView(app) {
-  const list = await act(() => api("/projects")) || [];
-  app.innerHTML = head("내 프로젝트") + `<main>
-  <div class="row" style="margin-bottom:12px"><button class="pri grow" id="new">＋ 새 프로젝트 시작</button><button class="grow" id="add">📁 기존 프로젝트 연결</button></div>
-  <div class="mut" style="margin-bottom:10px">Claude 연결: ${S.state.auth_mode === "api" ? "API 키" : "PC에 로그인된 Claude(구독)"}</div>
-  ${list.map(p => `<div class="card click" data-id="${p.id}"><div class="row"><b class="grow">${esc(p.name)}</b>${p.active_tasks ? `<span class="chip run">작업 ${p.active_tasks}</span>` : ""}${p.git_ready ? "" : `<span class="chip warn">git 필요</span>`}${p.exists ? "" : `<span class="chip bad">폴더 없음</span>`}</div><div class="mut">${esc(p.path)}</div></div>`).join("") || `<p class="mut">아직 프로젝트가 없습니다. 새로 시작하거나 기존 폴더를 연결하세요.</p>`}</main>`;
-  bindCfg();
-  app.querySelectorAll(".card.click").forEach(c => c.onclick = () => location.hash = `#/p/${c.dataset.id}/chat`);
-  $("#new").onclick = () => formModal("새 프로젝트 시작", `<label>프로젝트 이름</label><input id="f_name"><p class="mut">작업 폴더에 새 폴더와 git 저장소가 만들어집니다 (${esc(S.state.settings.workspace)}).</p>`,
-    async () => { const p = await api("/projects", "POST", { name: $("#f_name").value, create: true }); location.hash = `#/p/${p.id}/chat`; });
-  $("#add").onclick = () => formModal("기존 프로젝트 연결", `<div id="recent"></div><label>이름</label><input id="f_name"><label>폴더 경로</label><div class="row"><input id="f_path" class="grow" placeholder="C:\\Users\\...\\myproject"><button id="br" type="button">찾기</button></div><div id="dirs"></div><p class="mut">연결만 하며 파일은 바뀌지 않습니다. 수정은 항상 별도 브랜치에서 이루어집니다.</p>`,
-    async () => { const p = await api("/projects", "POST", { name: $("#f_name").value, path: $("#f_path").value }); location.hash = `#/p/${p.id}/chat`; },
+function selectProject(pid) {  // 사용자가 직접 프로젝트를 고른다(고정)
+  return api("/conversations/" + S.cur.cid, "PATCH", { project_id: pid, locked: true }).then(c => { Object.assign(S.cur.conv, c); renderSide(); });
+}
+function newProjectModal() {
+  formModal("새 프로젝트 시작", `<label>프로젝트 이름</label><input id="f_name"><p class="mut">작업 폴더에 새 폴더와 git 저장소가 만들어집니다 (${esc(S.state.settings.workspace)}).</p>`,
+    async () => { const p = await api("/projects", "POST", { name: $("#f_name").value, create: true }); S.cur.projects = await api("/projects"); await selectProject(p.id); });
+}
+function connectProjectModal() {
+  formModal("기존 프로젝트 연결", `<div id="recent"></div><label>이름</label><input id="f_name"><label>폴더 경로</label><div class="row"><input id="f_path" class="grow" placeholder="C:\\Users\\...\\myproject"><button id="br" type="button">찾기</button></div><div id="dirs"></div><p class="mut">연결만 하며 파일은 바뀌지 않습니다. 수정은 항상 별도 브랜치에서 이루어집니다.</p>`,
+    async () => { const p = await api("/projects", "POST", { name: $("#f_name").value, path: $("#f_path").value }); S.cur.projects = await api("/projects"); await selectProject(p.id); },
     async () => {
       $("#br").onclick = () => browse($("#f_path").value);
       const rf = await api("/recent-folders").catch(() => ({ host: "", folders: [] })), r = rf.folders;
       if (r.length) {
         $("#recent").innerHTML = `<label>이 PC(${esc(rf.host)})에서 Claude로 작업한 폴더 ${r.length}개 — 눌러서 선택</label><div class="dirs" style="max-height:34vh;overflow-y:auto">${r.map((x, i) => `<div data-i="${i}">${x.project_id ? "✅" : "📁"} <b>${esc(x.name)}</b> <span class="mut">· ${fmt(x.mtime)} · 대화 ${x.sessions}개</span>${x.title ? `<div class="mut">“${esc(x.title)}”</div>` : ""}<div class="mut" style="font-size:11px">${esc(x.path)}</div></div>`).join("")}</div>`;
-        $("#recent").querySelectorAll("[data-i]").forEach(e => e.onclick = () => { const x = r[+e.dataset.i]; if (x.project_id) { location.hash = `#/p/${x.project_id}/chat`; document.querySelector(".modal")?.remove(); return; } $("#f_path").value = x.path; $("#f_name").value = x.name; });
+        $("#recent").querySelectorAll("[data-i]").forEach(e => e.onclick = () => { const x = r[+e.dataset.i]; if (x.project_id) { document.querySelector(".modal")?.remove(); selectProject(x.project_id); return; } $("#f_path").value = x.path; $("#f_name").value = x.name; });
       } else $("#recent").innerHTML = `<p class="mut">이 PC(${esc(rf.host)})에서 Claude로 작업한 기록을 찾지 못했습니다. 아래 [찾기]로 폴더를 직접 고르세요.</p>`;
     });
+}
+
+// 오른쪽 패널: Claude가 추측한 프로젝트(틀리면 직접 수정) + 내 프로젝트 목록
+function renderSide() {
+  const el = $("#side"); if (!el || !S.cur) return;
+  const { conv: c, projects } = S.cur, cur = projects.find(p => p.id === c.project_id);
+  el.innerHTML = `<h4>🤖 Claude 추측 프로젝트</h4>
+  <div class="card"><div class="row"><b class="grow" style="font-size:16px">${cur ? esc(cur.name) : "없음 (일반 대화)"}</b><span class="chip ${c.locked ? "warn" : "ok"}">${c.locked ? "🔒 내가 지정" : "🤖 자동 추측"}</span></div>
+  <div class="mut">${esc(c.guess_reason || "대화를 시작하면 어떤 프로젝트 얘기인지 추측해서 여기에 보여 줘요")}</div>${cur ? `<div class="mut" style="font-size:11px">${esc(cur.path)}</div>` : ""}
+  <label>틀렸나요? 직접 고르기</label>
+  <select id="pickp"><option value="">없음 (일반 대화)</option>${projects.map(p => `<option value="${p.id}" ${p.id === c.project_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
+  ${c.locked ? `<button id="unlock" style="margin-top:8px;width:100%">🤖 다시 자동으로 추측하게 하기</button>` : ""}
+  ${cur ? `<div class="row" style="margin-top:8px"><button class="grow" id="gt">🛠 작업 ${cur.active_tasks ? `(${cur.active_tasks})` : ""}</button><button class="grow" id="gm">🧠 기억</button></div>` : ""}</div>
+  <h4>내 프로젝트 ${projects.length}개</h4>
+  ${projects.map(p => `<div class="card click ${p.id === c.project_id ? "sel" : ""}" data-pid="${p.id}" style="padding:10px"><div class="row"><b class="grow">${esc(p.name)}</b>${p.active_tasks ? `<span class="chip run">작업 ${p.active_tasks}</span>` : ""}${p.git_ready ? "" : `<span class="chip warn">git 필요</span>`}${p.exists ? "" : `<span class="chip bad">폴더 없음</span>`}</div><div class="mut" style="font-size:11px">${esc(p.path)}</div></div>`).join("") || `<p class="mut">아직 프로젝트가 없어요. 아래에서 만들거나 연결하세요.</p>`}
+  <div class="row" style="margin-top:6px"><button id="newp" class="pri grow">＋ 새 프로젝트</button><button id="addp" class="grow">📁 기존 연결</button></div>`;
+  $("#pickp").onchange = e => act(() => selectProject(e.target.value ? +e.target.value : null));
+  $("#unlock")?.addEventListener("click", () => act(() => api("/conversations/" + c.id, "PATCH", { project_id: null, locked: false }).then(x => { Object.assign(S.cur.conv, x); renderSide(); }), "다시 자동으로 추측해요"));
+  $("#gt")?.addEventListener("click", () => location.hash = `#/p/${cur.id}/tasks`);
+  $("#gm")?.addEventListener("click", () => location.hash = `#/p/${cur.id}/memory`);
+  el.querySelectorAll("[data-pid]").forEach(d => d.onclick = () => act(() => selectProject(+d.dataset.pid)));
+  $("#newp").onclick = newProjectModal; $("#addp").onclick = connectProjectModal;
+}
+
+// 홈 = 전체 대화(프로젝트 구분 없이 말하면 Claude가 프로젝트를 판별·정리·작업·반영)
+async function homeView(app, cid) {
+  const [convs, projects] = await Promise.all([api("/conversations"), api("/projects")]).catch(e => { toast("⚠ " + e.message); return [[], []]; });
+  if (!cid) { cid = convs[0]?.id || (await api("/conversations", "POST")).id; location.replace(`#/c/${cid}`); return; }
+  const c = await act(() => api("/conversations/" + cid)); if (!c) { location.replace("#/"); return; }
+  api("/approvals").then(l => l.forEach(showApproval)).catch(() => { });
+  S.cur = { cid, conv: c, projects };
+  const streaming = c.messages.some(m => m.status === "streaming");
+  app.innerHTML = head("Jarvis") + `<main style="padding:0;overflow:hidden"><div class="split"><section class="chatcol"><div class="chat">
+    <div class="row" style="padding:8px 14px;border-bottom:1px solid var(--line)"><select id="cv" class="grow">${convs.map(x => `<option value="${x.id}" ${x.id === cid ? "selected" : ""}>${esc(x.title)}${x.project_name ? " · " + esc(x.project_name) : ""}</option>`).join("")}</select>
+      <button id="nc" title="새 대화">＋</button><button id="dc" class="bad" title="이 대화 삭제">🗑</button></div>
+    <div class="row" style="padding:6px 14px;border-bottom:1px solid var(--line)"><select id="modesel" style="width:auto" title="Claude가 알아서 판단(자동) / 대화만 / PC 작업 강제"><option value="auto">🤖 자동(Claude가 판단)</option><option value="chat">💬 대화만</option><option value="pc">💻 PC 작업</option></select>
+      <button id="wake" class="ghost" style="display:none">🎧 음성 대기: 꺼짐</button><select id="hold" title="말을 멈추고 몇 초 뒤에 처리할지" style="width:auto"><option value="1.5">1.5초</option><option value="2.5">2.5초</option><option value="4">4초</option><option value="6">6초</option></select><span id="cap" class="mut grow"></span></div>
+    <div class="msgs">${c.messages.map(m => `<div class="m ${m.role} ${m.status === "error" ? "err" : ""}" data-mid="${m.id}" data-raw="${esc(m.content)}">${md(m.content) || (m.status === "streaming" ? "…" : "")}${m.status === "error" && !m.content ? '<div class="mut">⚠ 중단/오류</div>' : ""}</div>`).join("") || `<p class="mut">그냥 말씀하세요. 어떤 프로젝트 얘기인지 제가 알아서 판단하고, 수정이 필요하면 정리해서 작업까지 진행할게요. (예: “G3D_exe에서 로그 저장 기능 추가해줘”)</p>`}</div>
+    <div class="composer"><textarea id="in" rows="1" placeholder="메시지 (Ctrl+Enter 전송)"></textarea><button id="mic" title="음성 입력" style="display:none">🎤</button><button class="pri" id="send">${streaming ? "■" : "전송"}</button></div></div></section>
+    <aside class="side" id="side"></aside></div></main>`;
+  bindCfg(); renderSide(); scrollMsgs();
+  $("#cv").onchange = e => location.hash = `#/c/${e.target.value}`;
+  $("#nc").onclick = () => act(async () => { const n = await api("/conversations", "POST"); location.hash = `#/c/${n.id}`; });
+  $("#dc").onclick = () => confirm("이 대화를 삭제할까요? (프로젝트와 작업은 그대로)") && act(async () => { await api("/conversations/" + cid, "DELETE"); location.hash = "#/"; });
+  const ms = $("#modesel"); ms.value = localStorage.getItem("jv_mode") || "auto"; ms.onchange = () => localStorage.setItem("jv_mode", ms.value);
+  const send = () => {
+    if (streaming) return act(() => api(`/conversations/${cid}/stop`, "POST"));
+    const t = $("#in").value.trim(); if (!t) return;
+    act(async () => { await api(`/conversations/${cid}/messages`, "POST", { content: t, mode: ms.value }); route(); });
+  };
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SR) { const mic = $("#mic"); mic.style.display = ""; let rec = null;
+    mic.onclick = () => { if (rec) { rec.stop(); return; } rec = new SR(); rec.lang = "ko-KR"; rec.interimResults = true; rec.continuous = false;
+      const base = $("#in").value; mic.textContent = "⏺";
+      rec.onresult = e => { $("#in").value = base + [...e.results].map(r => r[0].transcript).join(""); };
+      rec.onerror = e => toast("음성 인식 오류: " + e.error + (e.error === "not-allowed" ? " (마이크 권한/보안 연결 필요)" : ""));
+      rec.onend = () => { rec = null; mic.textContent = "🎤"; }; rec.start(); }; }
+  const hs = $("#hold"); hs.value = localStorage.getItem("jv_hold") || "2.5"; hs.onchange = () => localStorage.setItem("jv_hold", hs.value);
+  window._jvSend = t => { if (streaming) return; $("#in").value = t; send(); };
+  if (SR) { const wb = $("#wake"); wb.style.display = ""; const LABEL = { off: "🎧 음성 대기: 꺼짐", wake: "🎧 음성 대기: 호출어(“자비스, …”)", all: "🎧 음성 대기: 항상 듣기(호출어 없이)" };
+    const paint = () => wb.textContent = LABEL[S.wakeMode];
+    S.wakeMode = localStorage.getItem("jv_wakemode") || "off"; if (S.wakeMode === "always") S.wakeMode = "all"; paint();
+    wb.onclick = () => { S.wakeMode = { off: "wake", wake: "all", all: "off" }[S.wakeMode]; localStorage.setItem("jv_wakemode", S.wakeMode); paint();
+      S.wakeOn = S.wakeMode !== "off"; S.wakeOn ? startWake(SR) : stopWake(); };
+    if (S.wakeMode !== "off") { S.wakeOn = true; startWake(SR); } }
+  $("#send").onclick = send; $("#in").onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); };
 }
 async function browse(path) {
   const d = await act(() => api("/browse?path=" + encodeURIComponent(path || "")));
@@ -196,12 +263,13 @@ function settingsModal() {
   <label>새 프로젝트 작업 폴더</label><input id="s_ws" value="${esc(s.workspace)}">
   <label>에이전트 최대 턴</label><input id="s_turns" type="number" min="5" max="300" value="${s.max_turns}">
   <label>검증 실패 시 자동 수정 라운드</label><input id="s_fix" type="number" min="0" max="5" value="${s.fix_rounds}">
+  <label>자율 수준 (대화만 하면 Jarvis가 어디까지 알아서 할지)</label><select id="s_auto"><option value="suggest" ${s.autonomy === "suggest" ? "selected" : ""}>제안만 — 정리해 주고 내가 [명세서]로 시작</option><option value="auto" ${s.autonomy === "auto" ? "selected" : ""}>자동 — 작업까지 알아서 시작, 반영(병합)은 내가 확인 (권장)</option><option value="full" ${s.autonomy === "full" ? "selected" : ""}>완전 자동 — 검증 통과하면 자동으로 반영까지</option></select>
   <label><input type="checkbox" id="s_plan" style="width:auto" ${s.require_plan_approval ? "checked" : ""}> 구현 전에 계획 승인 받기 (권장)</label>
   <div class="hr"></div><button id="upd">⬆ 업데이트 확인</button> <button id="notif">🔔 알림 허용</button> <button class="bad" id="logout">로그아웃</button>`,
     async () => {
       S.state.settings = await api("/settings", "PUT", {
         chat_model: $("#s_chat").value, impl_model: $("#s_impl").value, effort: $("#s_eff").value, workspace: $("#s_ws").value,
-        max_turns: +$("#s_turns").value, fix_rounds: +$("#s_fix").value, require_plan_approval: $("#s_plan").checked
+        autonomy: $("#s_auto").value, max_turns: +$("#s_turns").value, fix_rounds: +$("#s_fix").value, require_plan_approval: $("#s_plan").checked
       }); toast("저장됨");
     },
     () => {
@@ -221,58 +289,14 @@ function settingsModal() {
 async function projectView(app, pid, tab, cid) {
   const projects = await act(() => api("/projects")) || []; const p = projects.find(x => x.id === pid);
   if (!p) { location.hash = "#/"; return; }
-  const tabs = [["chat", "💬 대화"], ["tasks", "🛠 작업"], ["memory", "🧠 기억"]];
+  const tabs = [["tasks", "🛠 작업"], ["memory", "🧠 기억"]];
   app.innerHTML = head(esc(p.name), "#/") + `<main id="body" style="padding:0"></main>` +
     `<nav class="tabs">${tabs.map(([k, l]) => `<a href="#/p/${pid}/${k}" class="${k === tab ? "on" : ""}">${l}</a>`).join("")}</nav>`;
   bindCfg(); const body = $("#body");
   if (!p.git_ready) body.insertAdjacentHTML("beforebegin", `<div class="card" style="margin:10px;border-color:var(--warn)">이 폴더는 아직 git 저장소가 아니거나 커밋이 없습니다. 안전한 수정을 위해 현재 상태를 첫 스냅샷으로 저장해야 합니다. <button id="ig">git 초기화</button></div>`);
   $("#ig")?.addEventListener("click", () => act(async () => { await api(`/projects/${pid}/init-git`, "POST"); route(); }, "초기화됨"));
-  if (tab === "chat") return chatTab(body, p, cid);
   if (tab === "tasks") return tasksTab(body, p);
   return memoryTab(body, p);
-}
-
-async function chatTab(body, p, cid) {
-  const convs = await api(`/projects/${p.id}/conversations`);
-  if (!cid) { cid = convs[0]?.id; if (!cid) { cid = (await api(`/projects/${p.id}/conversations`, "POST")).id; } location.replace(`#/p/${p.id}/chat/${cid}`); return; }
-  const c = await act(() => api("/conversations/" + cid)); if (!c) return;
-  api("/approvals").then(l => l.forEach(showApproval)).catch(() => { });
-  const streaming = c.messages.some(m => m.status === "streaming");
-  body.innerHTML = `<div class="chat"><div class="row" style="padding:8px 14px;border-bottom:1px solid var(--line)">
-    <select id="cv" class="grow">${convs.map(x => `<option value="${x.id}" ${x.id === cid ? "selected" : ""}>${esc(x.title)}</option>`).join("")}</select>
-    <button id="nc">＋</button><button id="spec" class="pri">📋 명세서</button></div>
-    <div class="row" style="padding:6px 14px;border-bottom:1px solid var(--line)"><label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--tx)"><input type="checkbox" id="pcm" style="width:auto"> 💻 PC 작업 모드 <span class="mut">(켜면 Claude가 이 PC에서 직접 실행 · 위험한 작업은 허용 확인)</span></label>
-    <button id="wake" class="ghost" style="display:none">🎧 호출어 듣기: 꺼짐</button><select id="hold" title="말을 멈추고 몇 초 뒤에 처리할지" style="width:auto"><option value="1.5">1.5초</option><option value="2.5">2.5초</option><option value="4">4초</option><option value="6">6초</option></select><span id="cap" class="mut grow"></span></div>
-    <div class="msgs">${c.messages.map(m => `<div class="m ${m.role} ${m.status === "error" ? "err" : ""}" data-mid="${m.id}" data-raw="${esc(m.content)}">${md(m.content) || (m.status === "streaming" ? "…" : "")}${m.status === "error" && !m.content ? '<div class="mut">⚠ 중단/오류</div>' : ""}</div>`).join("") || `<p class="mut">이 프로젝트에 대해 무엇이든 이야기하세요. 정리가 되면 [명세서]로 작업을 만들 수 있습니다.</p>`}</div>
-    <div class="composer"><textarea id="in" rows="1" placeholder="메시지 (Ctrl+Enter 전송)"></textarea><button id="mic" title="음성 입력" style="display:none">🎤</button><button class="pri" id="send">${streaming ? "■" : "전송"}</button></div></div>`;
-  scrollMsgs();
-  $("#cv").onchange = e => location.hash = `#/p/${p.id}/chat/${e.target.value}`;
-  $("#nc").onclick = () => act(async () => { const n = await api(`/projects/${p.id}/conversations`, "POST"); location.hash = `#/p/${p.id}/chat/${n.id}`; });
-  const send = () => {
-    if (streaming) return act(() => api(`/conversations/${cid}/stop`, "POST"));
-    const t = $("#in").value.trim(); if (!t) return;
-    act(async () => { await api(`/conversations/${cid}/messages`, "POST", { content: t, mode: $("#pcm").checked ? "pc" : "chat" }); route(); });
-  };
-  const pcm = $("#pcm"); pcm.checked = localStorage.getItem("jv_pc") === "1"; pcm.onchange = () => localStorage.setItem("jv_pc", pcm.checked ? "1" : "0");
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (SR) { const mic = $("#mic"); mic.style.display = ""; let rec = null;
-    mic.onclick = () => { if (rec) { rec.stop(); return; } rec = new SR(); rec.lang = "ko-KR"; rec.interimResults = true; rec.continuous = false;
-      const base = $("#in").value; mic.textContent = "⏺";
-      rec.onresult = e => { $("#in").value = base + [...e.results].map(r => r[0].transcript).join(""); };
-      rec.onerror = e => toast("음성 인식 오류: " + e.error + (e.error === "not-allowed" ? " (마이크 권한/보안 연결 필요)" : ""));
-      rec.onend = () => { rec = null; mic.textContent = "🎤"; }; rec.start(); }; }
-  const hs = $("#hold"); hs.value = localStorage.getItem("jv_hold") || "2.5"; hs.onchange = () => localStorage.setItem("jv_hold", hs.value);
-  window._jvSend = t => { if (streaming) return; $("#in").value = t; send(); };
-  if (SR) { const wb = $("#wake"); wb.style.display = ""; const LABEL = { off: "🎧 음성 대기: 꺼짐", wake: "🎧 음성 대기: 호출어(“자비스, …”)", all: "🎧 음성 대기: 항상 듣기(호출어 없이)" };
-    const paint = () => wb.textContent = LABEL[S.wakeMode];
-    S.wakeMode = localStorage.getItem("jv_wakemode") || "off"; if (S.wakeMode === "always") S.wakeMode = "all"; paint();
-    wb.onclick = () => { S.wakeMode = { off: "wake", wake: "all", all: "off" }[S.wakeMode]; localStorage.setItem("jv_wakemode", S.wakeMode); paint();
-      S.wakeOn = S.wakeMode !== "off"; S.wakeOn ? startWake(SR) : stopWake(); };
-    if (S.wakeMode !== "off") { S.wakeOn = true; startWake(SR); } }
-  $("#send").onclick = send; $("#in").onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); };
-  $("#spec").onclick = async () => {
-    toast("명세서를 정리하는 중…"); const spec = await act(() => api(`/conversations/${cid}/spec`, "POST")); $("#toast").classList.remove("show"); if (spec) specModal(p, cid, spec);
-  };
 }
 
 const lines = a => (a || []).join("\n"), unlines = s => s.split("\n").map(x => x.trim()).filter(Boolean);

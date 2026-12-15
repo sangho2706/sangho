@@ -22,6 +22,8 @@ def spec_text(s: dict) -> str:
 class Orchestrator:
     def __init__(self, db, bus, agent):
         self.db, self.bus, self.agent = db, bus, agent
+        self.on_status = None  # 서버가 설정: 상태 변화를 대화에 알리는 콜백
+        self._last_notified: dict[int, str] = {}
         self.running: dict[int, asyncio.Task] = {}
         self.locks: dict[int, asyncio.Lock] = {}
         for t in self.db.q("SELECT id FROM tasks WHERE status IN ('queued','planning','executing','verifying')"):
@@ -39,6 +41,12 @@ class Orchestrator:
         self.db.update("tasks", tid, **f)
         t = self.task(tid)
         self.bus.publish({"type": "task.update", "task": self.brief(t)})
+        if self.on_status and self._last_notified.get(tid) != t["status"] and t["status"] in ("plan_review", "review", "failed", "merged"):
+            self._last_notified[tid] = t["status"]
+            try:
+                self.on_status(t)
+            except Exception:  # noqa: BLE001
+                pass
 
     @staticmethod
     def brief(t):
@@ -59,7 +67,7 @@ class Orchestrator:
         return self.locks.setdefault(pid, asyncio.Lock())
 
     # ---------- public API
-    async def create(self, project, spec: dict, conv_id, model, effort, require_plan: bool) -> dict:
+    async def create(self, project, spec: dict, conv_id, model, effort, require_plan: bool, auto_merge: bool = False) -> dict:
         path = project["path"]
         if not await gitops.ready(path):
             raise ValueError("이 프로젝트는 git 저장소(커밋 1개 이상)가 아닙니다. 프로젝트 화면에서 'git 초기화'를 먼저 하세요.")
@@ -67,10 +75,10 @@ class Orchestrator:
         base_commit = await gitops.head(path)
         now = self.db.now()
         tid = self.db.x(
-            "INSERT INTO tasks(project_id,conv_id,title,spec,status,model,effort,require_plan,base_branch,base_commit,created,updated)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO tasks(project_id,conv_id,title,spec,status,model,effort,require_plan,base_branch,base_commit,created,updated,auto_merge)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (project["id"], conv_id, spec.get("title") or "작업", json.dumps(spec, ensure_ascii=False), "queued",
-             model, effort, int(require_plan), base_branch, base_commit, now, now))
+             model, effort, int(require_plan), base_branch, base_commit, now, now, int(auto_merge)))
         branch = f"jarvis/task-{tid}"
         wt = HOME / "worktrees" / str(project["id"]) / f"task-{tid}"
         self.db.update("tasks", tid, branch=branch, worktree=str(wt))
@@ -132,6 +140,9 @@ class Orchestrator:
 
     async def merge(self, tid):
         t = self._need(tid, "review")
+        await self._merge_inner(tid, t)
+
+    async def _merge_inner(self, tid, t):
         proj = self._project(t)
         branch_now = await gitops.current_branch(proj["path"])
         if branch_now != t["base_branch"]:
@@ -292,6 +303,13 @@ class Orchestrator:
                 summary += "\n\n[차단된 시도]\n" + "\n".join(res.denied[:10])
             self._set(tid, status="review", summary=summary, cost=cost)
             self.log(tid, "info", "구현 완료 — diff 검토를 기다립니다.")
+            t2 = self.task(tid)
+            if t2["auto_merge"] and (t2["test_result"] or "").startswith("통과"):
+                self.log(tid, "info", "완전 자동 모드: 검증 통과 → 자동 병합")
+                try:
+                    await self._merge_inner(tid, t2)
+                except Exception as e:  # noqa: BLE001
+                    self.log(tid, "warn", f"자동 병합 실패, 검토 대기로 유지: {e}")
         except asyncio.CancelledError:
             self._set(tid, status="cancelled", error="사용자가 취소함")
             self.log(tid, "warn", "취소됨")
