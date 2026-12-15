@@ -3,6 +3,7 @@ import functools
 import json
 import os
 import secrets
+import shutil
 import time
 from pathlib import Path
 
@@ -95,13 +96,24 @@ def create_app(db_path=None, chat=None, agent=None, token=None) -> FastAPI:
         if not name:
             raise ValueError("이름이 필요합니다.")
         if b.create:
+            if not shutil.which("git"):
+                raise ValueError("PC에 Git이 설치되어 있지 않습니다. https://git-scm.com/download/win 에서 설치한 뒤 Jarvis를 다시 실행하세요.")
             safe = "".join(c for c in name if c.isalnum() or c in "-_ .").strip() or "project"
             path = Path(db.settings()["workspace"]) / safe
-            if path.exists() and any(path.iterdir()):
-                raise ValueError(f"이미 내용이 있는 폴더입니다: {path}")
-            path.mkdir(parents=True, exist_ok=True)
-            (path / "README.md").write_text(f"# {name}\n\nJarvis로 시작한 프로젝트입니다.\n", encoding="utf-8")
-            await gitops.init_repo(path)
+            existed = path.exists()
+            leftovers = {".git", "README.md"}
+            if existed and any(e.name not in leftovers for e in path.iterdir()):
+                raise ValueError(f"이미 내용이 있는 폴더입니다: {path} — 다른 이름을 쓰거나 폴더를 지우세요.")
+            try:
+                path.mkdir(parents=True, exist_ok=True)
+                readme = path / "README.md"
+                if not readme.exists():
+                    readme.write_text(f"# {name}\n\nJarvis로 시작한 프로젝트입니다.\n", encoding="utf-8")
+                await gitops.init_repo(path)
+            except Exception:
+                if not existed:
+                    shutil.rmtree(path, ignore_errors=True)
+                raise
         else:
             if not b.path or not Path(b.path).is_dir():
                 raise ValueError("존재하는 폴더 경로가 필요합니다.")

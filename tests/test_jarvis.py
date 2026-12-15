@@ -199,3 +199,20 @@ def test_subscription_live_optional():
     except Exception as e:  # 로그인 없음 등
         pytest.skip(str(e))
     assert out.strip()
+
+
+def test_create_reuses_leftover_and_cleans_on_failure(env, tmp_path, monkeypatch):
+    c, _ = env
+    ws = tmp_path / "ws2"
+    c.put("/api/settings", json={"workspace": str(ws)})
+    (ws / "left").mkdir(parents=True)
+    (ws / "left" / "README.md").write_text("x")  # 이전 실패의 잔여물
+    assert c.post("/api/projects", json={"name": "left", "create": True}).status_code == 200
+    (ws / "busy").mkdir()
+    (ws / "busy" / "data.txt").write_text("x")
+    assert c.post("/api/projects", json={"name": "busy", "create": True}).status_code == 400
+    from jarvis import gitops
+    async def boom(p): raise gitops.GitError("x")
+    monkeypatch.setattr(gitops, "init_repo", boom)
+    assert c.post("/api/projects", json={"name": "fresh", "create": True}).status_code == 400
+    assert not (ws / "fresh").exists()
