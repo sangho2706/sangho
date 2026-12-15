@@ -452,6 +452,20 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
     async def cancel(tid: int):
         await orch.cancel(tid); return {"ok": True}
 
+    @app.delete("/api/tasks/{tid}", dependencies=[api])
+    @guarded
+    async def delete_task(tid: int):
+        await orch.delete(tid); return {"ok": True}
+
+    @app.post("/api/projects/{pid}/tasks/clear", dependencies=[api])
+    @guarded
+    async def clear_tasks(pid: int):
+        """끝났거나 멈춘 작업(폐기/취소/실패/병합) 일괄 삭제. 진행 중이거나 승인 대기 작업은 유지."""
+        rows = db.q("SELECT id FROM tasks WHERE project_id=? AND status IN ('discarded','cancelled','failed','merged')", (pid,))
+        for r in rows:
+            await orch.delete(r["id"])
+        return {"deleted": len(rows)}
+
     @app.post("/api/tasks/{tid}/merge", dependencies=[api])
     @guarded
     async def merge(tid: int):

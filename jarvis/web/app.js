@@ -70,6 +70,7 @@ function onEvent(ev) {
     if (ev.type === "chat.done") notify("Jarvis", "답변이 도착했습니다");
   } else if (ev.type === "approval.request") { showApproval(ev);
   } else if (ev.type === "approval.done") { document.getElementById("ap_" + ev.id)?.remove();
+  } else if (ev.type === "task.deleted") { if (location.hash.startsWith(`#/p/${ev.project_id}/tasks`)) route();
   } else if (ev.type === "task.update") {
     const t = ev.task;
     if (location.hash.startsWith(`#/t/${t.id}`) || location.hash.startsWith(`#/p/${t.project_id}/tasks`) || location.hash === "" || location.hash === "#/") route();
@@ -97,8 +98,7 @@ function startWake(SR) {
     const wake = text.match(/(자비스|쟈비스|제이비스|jarvis)[\s,.!?]*(.*)$/i);
     const stripped = text.replace(/^(자비스|쟈비스|제이비스|jarvis)[\s,.!?]*/i, "").trim();
     const send = c => { if (S.lastCmd === c && Date.now() - S.lastAt < 4000) return; S.lastCmd = c; S.lastAt = Date.now(); cap("📨 전송: " + c); toast("🎤 " + c); window._jvSend?.(c); };
-    if (S.wakeMode === "all") { if (stripped.length >= 2) send(stripped); }
-    else if (S.wakeMode === "always") { looksLikeCommand(stripped) ? send(stripped) : cap("🙈 명령으로 안 들려 무시: " + text); }
+    if (S.wakeMode === "all") { /^(네|응|어|음|아|으|그|저|오|와|예|아니|그래|맞아)[.!?\s]*$/.test(stripped) || stripped.length < 3 ? cap("🙈 너무 짧아 무시: " + text) : send(stripped); }
     else if (wake && wake[2].trim()) { armedUntil = 0; send(wake[2].trim()); }
     else if (wake) { armedUntil = Date.now() + 10000; cap("🎧 네, 말씀하세요"); }
     else if (Date.now() < armedUntil) { armedUntil = 0; send(text); }
@@ -263,10 +263,10 @@ async function chatTab(body, p, cid) {
       rec.onend = () => { rec = null; mic.textContent = "🎤"; }; rec.start(); }; }
   const hs = $("#hold"); hs.value = localStorage.getItem("jv_hold") || "2.5"; hs.onchange = () => localStorage.setItem("jv_hold", hs.value);
   window._jvSend = t => { if (streaming) return; $("#in").value = t; send(); };
-  if (SR) { const wb = $("#wake"); wb.style.display = ""; const LABEL = { off: "🎧 음성 대기: 꺼짐", wake: "🎧 음성 대기: 호출어(“자비스, …”)", always: "🎧 음성 대기: 항상(명령처럼 들리는 말만)", all: "🎧 음성 대기: 항상(들리는 말 전부 처리)" };
+  if (SR) { const wb = $("#wake"); wb.style.display = ""; const LABEL = { off: "🎧 음성 대기: 꺼짐", wake: "🎧 음성 대기: 호출어(“자비스, …”)", all: "🎧 음성 대기: 항상 듣기(호출어 없이)" };
     const paint = () => wb.textContent = LABEL[S.wakeMode];
-    S.wakeMode = localStorage.getItem("jv_wakemode") || "off"; paint();
-    wb.onclick = () => { S.wakeMode = { off: "wake", wake: "always", always: "all", all: "off" }[S.wakeMode]; localStorage.setItem("jv_wakemode", S.wakeMode); paint();
+    S.wakeMode = localStorage.getItem("jv_wakemode") || "off"; if (S.wakeMode === "always") S.wakeMode = "all"; paint();
+    wb.onclick = () => { S.wakeMode = { off: "wake", wake: "all", all: "off" }[S.wakeMode]; localStorage.setItem("jv_wakemode", S.wakeMode); paint();
       S.wakeOn = S.wakeMode !== "off"; S.wakeOn ? startWake(SR) : stopWake(); };
     if (S.wakeMode !== "off") { S.wakeOn = true; startWake(SR); } }
   $("#send").onclick = send; $("#in").onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); };
@@ -299,13 +299,20 @@ function specModal(p, cid, sp) {
   $(".modal .row button#ok").textContent = "작업 시작";
 }
 
+const HINT = { queued: "같은 프로젝트의 앞선 작업이 끝나길 기다리는 중이거나 시작 전입니다. 필요 없으면 ‘삭제’", planning: "AI가 코드를 읽고 계획을 세우는 중", plan_review: "👉 계획을 확인하고 승인해 주세요", executing: "AI가 구현 중", verifying: "검증 명령 실행 중", review: "👉 변경 내용을 확인하고 병합/폐기해 주세요", failed: "실패했습니다. 열어서 ‘다시 시도’ 또는 삭제" };
 async function tasksTab(body, p) {
   const ts = await api(`/projects/${p.id}/tasks`);
   body.style.padding = "14px";
-  body.innerHTML = ts.map(t => `<div class="card click" data-id="${t.id}"><div class="row"><b class="grow">${esc(t.title)}</b>${chip(t.status)}</div>
-    <div class="mut">${esc(t.model)} · ${esc(t.effort)} · ${fmt(t.created)}${t.cost ? ` · $${t.cost.toFixed(2)}` : ""}</div>${t.error ? `<div style="color:var(--bad)">${esc(t.error)}</div>` : ""}</div>`).join("")
-    || `<p class="mut">작업이 없습니다. 대화에서 [명세서]를 눌러 시작하세요.</p>`;
+  const done = ts.filter(t => ["discarded", "cancelled", "failed", "merged"].includes(t.status)).length;
+  body.innerHTML = (done ? `<div class="row" style="margin-bottom:10px"><button id="clr">🧹 끝난 작업 ${done}개 모두 지우기</button></div>` : "") +
+    (ts.map(t => `<div class="card click" data-id="${t.id}"><div class="row"><b class="grow">${esc(t.title)}</b>${chip(t.status)}<button class="ghost bad" data-del="${t.id}" title="삭제">🗑 삭제</button></div>
+    <div class="mut">${esc(t.model)} · ${esc(t.effort)} · ${fmt(t.created)}${t.cost ? ` · $${t.cost.toFixed(2)}` : ""}</div>${HINT[t.status] ? `<div class="mut">${HINT[t.status]}</div>` : ""}${t.error ? `<div style="color:var(--bad)">${esc(t.error)}</div>` : ""}</div>`).join("")
+    || `<p class="mut">작업이 없습니다. 대화에서 [명세서]를 눌러 시작하세요.</p>`);
   body.querySelectorAll(".card.click").forEach(c => c.onclick = () => location.hash = `#/t/${c.dataset.id}`);
+  body.querySelectorAll("[data-del]").forEach(b => b.onclick = e => { e.stopPropagation(); const t = ts.find(x => x.id == b.dataset.del);
+    const warn = ["review", "plan_review", "executing", "planning", "verifying"].includes(t.status) ? "\n(진행 중/미반영 변경은 사라집니다. 원본 프로젝트는 그대로입니다)" : "";
+    if (confirm(`'${t.title}' 작업을 삭제할까요?${warn}`)) act(() => api("/tasks/" + t.id, "DELETE"), "삭제됨").then(route); });
+  $("#clr")?.addEventListener("click", () => confirm(`끝난 작업 ${done}개를 지울까요? (병합된 기록 포함, 원본 프로젝트는 그대로)`) && act(() => api(`/projects/${p.id}/tasks/clear`, "POST"), "정리됨").then(route));
 }
 
 async function memoryTab(body, p) {
@@ -356,6 +363,7 @@ async function taskView(app, tid) {
   }
   if (t.status === "failed") { btn("↻ 다시 시도", "pri", () => api(`/tasks/${tid}/retry`, "POST")); btn("폐기", "bad", () => api(`/tasks/${tid}/discard`, "POST")); }
   if (t.status === "cancelled") btn("폐기", "bad", () => api(`/tasks/${tid}/discard`, "POST"));
+  { const b = document.createElement("button"); b.className = "bad"; b.textContent = "🗑 삭제"; b.onclick = () => confirm("이 작업을 완전히 삭제할까요?") && act(() => api("/tasks/" + tid, "DELETE")).then(() => location.hash = `#/p/${t.project_id}/tasks`); $("#btns").appendChild(b); }
 }
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => { });

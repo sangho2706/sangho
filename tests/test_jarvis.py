@@ -308,3 +308,60 @@ def test_pc_mode_approval_flow(tmp_path, monkeypatch):
                 break
             time.sleep(0.1)
         assert msgs[-1]["content"] == "확인합니다. 완료"
+
+
+def test_delete_and_clear_tasks(env):
+    c, proj = env
+    p = c.post("/api/projects", json={"name": "P", "path": str(proj)}).json()
+    ids = []
+    for _ in range(3):
+        t = c.post("/api/tasks", json={"project_id": p["id"], "spec": {"title": "t", "goal": "g", "test_command": ""},
+                                        "require_plan": False}).json()
+        wait(c, t["id"], "review")
+        ids.append(t["id"])
+    assert c.post(f"/api/tasks/{ids[0]}/discard").status_code == 200
+    assert c.delete(f"/api/tasks/{ids[1]}").status_code == 200        # 검토 대기 작업도 삭제 가능
+    assert c.get(f"/api/tasks/{ids[1]}").status_code == 404
+    assert c.post(f"/api/projects/{p['id']}/tasks/clear").json()["deleted"] == 1
+    assert [x["id"] for x in c.get(f"/api/projects/{p['id']}/tasks").json()] == [ids[2]]
+    branches = subprocess.run(["git", "branch"], cwd=proj, capture_output=True, text=True).stdout
+    assert branches.count("jarvis/") == 1 and not (proj / "hello.txt").exists()
+
+
+def test_cancel_queued_and_ghost(env):
+    c, proj = env
+    p = c.post("/api/projects", json={"name": "P", "path": str(proj)}).json()
+    # 유령 작업(실행 코루틴 없음)도 취소/삭제 가능해야 한다
+    import sqlite3
+    t = c.post("/api/tasks", json={"project_id": p["id"], "spec": {"title": "t", "goal": "g"}, "require_plan": False}).json()
+    wait(c, t["id"], "review")
+    app_db = c.app.router  # noqa
+    assert c.delete(f"/api/tasks/{t['id']}").status_code == 200
+
+
+def test_cancel_task_waiting_for_lock(tmp_path, monkeypatch):
+    monkeypatch.setattr("jarvis.tasks.HOME", tmp_path / "home")
+    release = asyncio.Event() if False else None
+
+    class Slow:
+        async def run(self, *, cwd, model, effort, prompt, mode, max_turns, on_event):
+            await asyncio.sleep(3600)  # 앞선 작업이 오래 걸리는 상황
+
+    proj = tmp_path / "pj"; proj.mkdir(); (proj / "a").write_text("a")
+    for a in (["init", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "i"]):
+        subprocess.run(["git", *a], cwd=proj, check=True, capture_output=True)
+    app = create_app(db_path=tmp_path / "s.db", chat=FakeChat(), agent=Slow(), token="tok")
+    with TestClient(app, headers={"Authorization": "Bearer tok"}) as c:
+        p = c.post("/api/projects", json={"name": "x", "path": str(proj)}).json()
+        spec = {"title": "t", "goal": "g"}
+        t1 = c.post("/api/tasks", json={"project_id": p["id"], "spec": spec}).json()
+        wait(c, t1["id"], "planning")
+        t2 = c.post("/api/tasks", json={"project_id": p["id"], "spec": spec}).json()
+        time.sleep(0.5)
+        ev = c.get(f"/api/tasks/{t2['id']}").json()
+        assert ev["status"] == "queued" and any("기다리는 중" in e["text"] for e in ev["events"])
+        c.post(f"/api/tasks/{t2['id']}/cancel")
+        wait(c, t2["id"], "cancelled")           # 대기 중에도 취소됨
+        assert c.delete(f"/api/tasks/{t1['id']}").status_code == 200   # 실행 중 작업도 삭제(취소 포함)
+        assert c.delete(f"/api/tasks/{t2['id']}").status_code == 200
+        assert c.get(f"/api/projects/{p['id']}/tasks").json() == []

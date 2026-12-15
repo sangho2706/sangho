@@ -104,8 +104,31 @@ class Orchestrator:
         t = self.running.get(tid)
         if t:
             t.cancel()
-        else:
-            raise ValueError("실행 중인 작업이 아닙니다.")
+            return
+        task = self.task(tid)
+        if task and task["status"] in ACTIVE:  # 실행 코루틴이 사라진 '유령' 작업 정리
+            self._set(tid, status="cancelled", error="사용자가 취소함")
+            return
+        raise ValueError("실행 중인 작업이 아닙니다.")
+
+    async def delete(self, tid):
+        """작업 기록과 임시 작업 폴더/브랜치를 완전히 삭제(원본 프로젝트는 그대로)."""
+        t = self.task(tid)
+        if not t:
+            return
+        run = self.running.get(tid)
+        if run:
+            run.cancel()
+            await asyncio.gather(run, return_exceptions=True)
+        proj = self._project(t)
+        if proj and t["worktree"] and t["status"] != "merged":
+            try:
+                await gitops.remove_worktree(proj["path"], Path(t["worktree"]), t["branch"])
+            except Exception:  # noqa: BLE001
+                pass
+        self.db.x("DELETE FROM task_events WHERE task_id=?", (tid,))
+        self.db.x("DELETE FROM tasks WHERE id=?", (tid,))
+        self.bus.publish({"type": "task.deleted", "task_id": tid, "project_id": t["project_id"]})
 
     async def merge(self, tid):
         t = self._need(tid, "review")
@@ -185,7 +208,8 @@ class Orchestrator:
         return (f"[프로젝트 기억]\n{mem}\n\n" if mem else "") + "[승인된 작업 명세]\n" + spec_text(t["spec"])
 
     async def _plan_phase(self, tid, proj, feedback):
-        async with self._lock(proj["id"]):
+        try:
+            await self._acquire(tid, proj)
             try:
                 t = self.task(tid)
                 self._set(tid, status="planning", error="")
@@ -206,16 +230,32 @@ class Orchestrator:
                     self.log(tid, "info", "계획 완성 — 승인을 기다립니다.")
                 else:
                     await self._exec_phase_inner(tid, proj, "계획대로 구현하세요.")
-            except asyncio.CancelledError:
-                self._set(tid, status="cancelled", error="사용자가 취소함")
-                self.log(tid, "warn", "취소됨")
-            except Exception as e:  # noqa: BLE001
-                self._set(tid, status="failed", error=str(e)[:500])
-                self.log(tid, "error", str(e)[:500])
+            finally:
+                self._lock(proj["id"]).release()
+        except asyncio.CancelledError:
+            self._set(tid, status="cancelled", error="사용자가 취소함")
+            self.log(tid, "warn", "취소됨")
+        except Exception as e:  # noqa: BLE001
+            self._set(tid, status="failed", error=str(e)[:500])
+            self.log(tid, "error", str(e)[:500])
+
+    async def _acquire(self, tid, proj):
+        lock = self._lock(proj["id"])
+        if lock.locked():
+            others = self.db.q("SELECT id,title FROM tasks WHERE project_id=? AND id!=? AND status IN ('planning','executing','verifying')", (proj["id"], tid))
+            self.log(tid, "info", "같은 프로젝트의 앞선 작업이 끝나길 기다리는 중: " + (", ".join(f"#{o['id']} {o['title']}" for o in others) or "(확인 중)"))
+        await lock.acquire()
 
     async def _exec_phase(self, tid, proj, instruction):
-        async with self._lock(proj["id"]):
-            await self._exec_phase_inner(tid, proj, instruction)
+        try:
+            await self._acquire(tid, proj)
+            try:
+                await self._exec_phase_inner(tid, proj, instruction)
+            finally:
+                self._lock(proj["id"]).release()
+        except asyncio.CancelledError:
+            self._set(tid, status="cancelled", error="사용자가 취소함")
+            self.log(tid, "warn", "취소됨")
 
     async def _exec_phase_inner(self, tid, proj, instruction):
         try:
