@@ -225,10 +225,11 @@ def test_recent_folders(env, tmp_path, monkeypatch):
     pdir.mkdir(parents=True)
     target = tmp_path / "myapp"
     target.mkdir()
-    (pdir / "s.jsonl").write_text('{"type":"summary"}\n{"cwd": "' + str(target).replace("\\", "\\\\") + '", "a":1}\n')
+    import json as _j
+    (pdir / "s.jsonl").write_text(_j.dumps({"type": "summary"}) + "\n" + _j.dumps({"type": "user", "cwd": str(target), "message": {"content": "동영상 다운로더 만들기"}}) + "\n")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
-    r = c.get("/api/recent-folders").json()
-    assert [x["path"] for x in r] == [str(target)]
+    r = c.get("/api/recent-folders").json()["folders"]
+    assert [x["path"] for x in r] == [str(target)] and r[0]["title"] == "동영상 다운로더 만들기"
 
 
 def test_updater_apply_zip(tmp_path):

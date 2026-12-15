@@ -142,11 +142,11 @@ async function homeView(app) {
     async () => { const p = await api("/projects", "POST", { name: $("#f_name").value, path: $("#f_path").value }); location.hash = `#/p/${p.id}/chat`; },
     async () => {
       $("#br").onclick = () => browse($("#f_path").value);
-      const r = await api("/recent-folders").catch(() => []);
+      const rf = await api("/recent-folders").catch(() => ({ host: "", folders: [] })), r = rf.folders;
       if (r.length) {
-        $("#recent").innerHTML = `<label>최근 Claude로 작업한 폴더 (눌러서 선택)</label><div class="dirs">${r.map((x, i) => `<div data-i="${i}">📁 <b>${esc(x.name)}</b><div class="mut">${esc(x.path)}</div></div>`).join("")}</div>`;
-        $("#recent").querySelectorAll("[data-i]").forEach(e => e.onclick = () => { const x = r[+e.dataset.i]; $("#f_path").value = x.path; $("#f_name").value = x.name; });
-      } else $("#recent").innerHTML = `<p class="mut">최근 작업 폴더를 찾지 못했습니다. 아래 [찾기]로 폴더를 직접 고르세요.</p>`;
+        $("#recent").innerHTML = `<label>이 PC(${esc(rf.host)})에서 Claude로 작업한 폴더 ${r.length}개 — 눌러서 선택</label><div class="dirs" style="max-height:34vh;overflow-y:auto">${r.map((x, i) => `<div data-i="${i}">${x.project_id ? "✅" : "📁"} <b>${esc(x.name)}</b> <span class="mut">· ${fmt(x.mtime)} · 대화 ${x.sessions}개</span>${x.title ? `<div class="mut">“${esc(x.title)}”</div>` : ""}<div class="mut" style="font-size:11px">${esc(x.path)}</div></div>`).join("")}</div>`;
+        $("#recent").querySelectorAll("[data-i]").forEach(e => e.onclick = () => { const x = r[+e.dataset.i]; if (x.project_id) { location.hash = `#/p/${x.project_id}/chat`; document.querySelector(".modal")?.remove(); return; } $("#f_path").value = x.path; $("#f_name").value = x.name; });
+      } else $("#recent").innerHTML = `<p class="mut">이 PC(${esc(rf.host)})에서 Claude로 작업한 기록을 찾지 못했습니다. 아래 [찾기]로 폴더를 직접 고르세요.</p>`;
     });
 }
 async function browse(path) {

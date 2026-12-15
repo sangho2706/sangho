@@ -152,35 +152,60 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
 
     @app.get("/api/recent-folders", dependencies=[api])
     async def recent_folders():
-        """Claude Code가 작업했던 폴더 목록(~/.claude/projects 의 기록에서 cwd 추출)."""
+        """이 PC에서 Claude Code로 작업했던 폴더 전체(최근 대화 제목 포함). ~/.claude/projects 기록에서 추출."""
+        def title_of(obj):
+            m = obj.get("message") or {}
+            c = m.get("content")
+            if isinstance(c, list):
+                c = " ".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
+            if isinstance(c, str):
+                c = re.sub(r"<[^>]+>", " ", c).strip()
+                return c[:60] if c and not c.startswith(("Caveat", "[Request interrupted")) else ""
+            return ""
+
         def scan():
             base = Path.home() / ".claude" / "projects"
-            seen: dict[str, float] = {}
+            found: dict[str, dict] = {}
             if not base.is_dir():
                 return []
             for d in base.iterdir():
-                files = sorted(d.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)[:3] if d.is_dir() else []
-                for f in files:
+                files = sorted(d.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True) if d.is_dir() else []
+                for n, f in enumerate(files[:50]):
+                    cwd, title = None, ""
                     try:
                         with f.open(encoding="utf-8", errors="replace") as fh:
-                            for _ in range(40):
+                            for _ in range(80):
                                 line = fh.readline()
                                 if not line:
                                     break
-                                m = re.search(r'"cwd":\s*"((?:[^"\\]|\\.)*)"', line)
-                                if m:
-                                    cwd = json.loads('"' + m.group(1) + '"')
-                                    if Path(cwd).is_dir():
-                                        seen[cwd] = max(seen.get(cwd, 0), f.stat().st_mtime)
+                                try:
+                                    o = json.loads(line)
+                                except ValueError:
+                                    continue
+                                cwd = cwd or o.get("cwd")
+                                if not title and o.get("type") == "user":
+                                    title = title_of(o)
+                                if cwd and title:
                                     break
-                    except (OSError, ValueError):
+                    except OSError:
                         continue
-            known = {p["path"] for p in db.q("SELECT path FROM projects")}
+                    if not cwd or not Path(cwd).is_dir():
+                        continue
+                    e = found.setdefault(cwd, {"path": cwd, "name": Path(cwd).name or cwd, "mtime": 0, "title": "", "sessions": 0})
+                    e["sessions"] += 1
+                    if f.stat().st_mtime > e["mtime"]:
+                        e["mtime"], e["title"] = f.stat().st_mtime, title or e["title"]
+            known = {p["path"]: p["id"] for p in db.q("SELECT id,path FROM projects")}
             home = str(Path.home())
-            out = [{"path": k, "name": Path(k).name or k, "mtime": v} for k, v in seen.items()
-                   if k not in known and k.rstrip("\\/") != home and "worktrees" not in k]
-            return sorted(out, key=lambda x: -x["mtime"])[:30]
-        return await asyncio.to_thread(scan)
+            out = []
+            for k, v in found.items():
+                if k.rstrip("\\/") == home or "worktrees" in k or ".jarvis" in k:
+                    continue
+                v["project_id"] = known.get(k)
+                out.append(v)
+            return sorted(out, key=lambda x: -x["mtime"])[:200]
+        import socket
+        return {"host": socket.gethostname(), "folders": await asyncio.to_thread(scan)}
 
     @app.get("/api/browse", dependencies=[api])
     async def browse(path: str = ""):
