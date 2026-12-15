@@ -613,9 +613,8 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
     @app.post("/api/update", dependencies=[api])
     @guarded
     async def update_apply():
-        busy = db.one("SELECT COUNT(*) n FROM tasks WHERE status IN ('queued','planning','executing','verifying')")["n"]
-        if busy:
-            raise ValueError("실행 중인 작업이 끝난 뒤 업데이트하세요.")
+        if orch.running:  # 실제로 돌고 있는 작업만 확인(DB에만 남은 유령 '대기' 작업은 무시)
+            raise ValueError("지금 실행 중인 작업이 끝난 뒤 업데이트하세요. (작업 목록에서 취소/삭제도 가능)")
         try:
             done = await asyncio.to_thread(updater.update)
         except Exception as e:  # noqa: BLE001

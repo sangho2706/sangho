@@ -467,3 +467,17 @@ def test_auto_routes_pc_intent(tmp_path):
         cid = c.post("/api/conversations").json()["id"]
         assert _say(c, cid, "볼륨 줄여줘")["messages"][-1]["content"] == "PC에서 실행함"   # 토글 없이 자동 라우팅
         assert _say(c, cid, "그냥 얘기 하자", mode="chat")["messages"][-1]["content"].startswith("안녕")
+
+
+def test_update_not_blocked_by_ghost_queued(env, monkeypatch):
+    c, proj = env
+    from jarvis import updater
+    monkeypatch.setattr(updater, "update", lambda: False)
+    p = c.post("/api/projects", json={"name": "P", "path": str(proj)}).json()
+    c.app.router  # noqa
+    import sqlite3
+    # DB에만 'queued'로 남은 유령 작업(실행 코루틴 없음)
+    from jarvis.server import create_app  # noqa
+    t = c.post("/api/tasks", json={"project_id": p["id"], "spec": {"title": "t", "goal": "g"}, "require_plan": True}).json()
+    wait(c, t["id"], "plan_review")
+    assert c.post("/api/update").status_code == 200
