@@ -97,9 +97,16 @@ async function homeView(app) {
   app.querySelectorAll(".card.click").forEach(c => c.onclick = () => location.hash = `#/p/${c.dataset.id}/chat`);
   $("#new").onclick = () => formModal("새 프로젝트 시작", `<label>프로젝트 이름</label><input id="f_name"><p class="mut">작업 폴더에 새 폴더와 git 저장소가 만들어집니다 (${esc(S.state.settings.workspace)}).</p>`,
     async () => { const p = await api("/projects", "POST", { name: $("#f_name").value, create: true }); location.hash = `#/p/${p.id}/chat`; });
-  $("#add").onclick = () => formModal("기존 프로젝트 연결", `<label>이름</label><input id="f_name"><label>폴더 경로</label><div class="row"><input id="f_path" class="grow" placeholder="C:\\Users\\...\\myproject"><button id="br" type="button">찾기</button></div><div id="dirs"></div><p class="mut">연결만 하며 파일은 바뀌지 않습니다. 수정은 항상 별도 브랜치에서 이루어집니다.</p>`,
+  $("#add").onclick = () => formModal("기존 프로젝트 연결", `<div id="recent"></div><label>이름</label><input id="f_name"><label>폴더 경로</label><div class="row"><input id="f_path" class="grow" placeholder="C:\\Users\\...\\myproject"><button id="br" type="button">찾기</button></div><div id="dirs"></div><p class="mut">연결만 하며 파일은 바뀌지 않습니다. 수정은 항상 별도 브랜치에서 이루어집니다.</p>`,
     async () => { const p = await api("/projects", "POST", { name: $("#f_name").value, path: $("#f_path").value }); location.hash = `#/p/${p.id}/chat`; },
-    () => { $("#br").onclick = () => browse($("#f_path").value); });
+    async () => {
+      $("#br").onclick = () => browse($("#f_path").value);
+      const r = await api("/recent-folders").catch(() => []);
+      if (r.length) {
+        $("#recent").innerHTML = `<label>최근 Claude로 작업한 폴더 (눌러서 선택)</label><div class="dirs">${r.map((x, i) => `<div data-i="${i}">📁 <b>${esc(x.name)}</b><div class="mut">${esc(x.path)}</div></div>`).join("")}</div>`;
+        $("#recent").querySelectorAll("[data-i]").forEach(e => e.onclick = () => { const x = r[+e.dataset.i]; $("#f_path").value = x.path; $("#f_name").value = x.name; });
+      } else $("#recent").innerHTML = `<p class="mut">최근 작업 폴더를 찾지 못했습니다. 아래 [찾기]로 폴더를 직접 고르세요.</p>`;
+    });
 }
 async function browse(path) {
   const d = await act(() => api("/browse?path=" + encodeURIComponent(path || "")));

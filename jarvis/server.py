@@ -3,6 +3,7 @@ import functools
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import time
@@ -145,6 +146,38 @@ def create_app(db_path=None, chat=None, agent=None, token=None) -> FastAPI:
             raise HTTPException(400, "실행 중인 작업이 있습니다.")
         db.x("DELETE FROM projects WHERE id=?", (pid,))  # 폴더/파일은 건드리지 않고 등록만 해제
         return {"ok": True}
+
+    @app.get("/api/recent-folders", dependencies=[api])
+    async def recent_folders():
+        """Claude Code가 작업했던 폴더 목록(~/.claude/projects 의 기록에서 cwd 추출)."""
+        def scan():
+            base = Path.home() / ".claude" / "projects"
+            seen: dict[str, float] = {}
+            if not base.is_dir():
+                return []
+            for d in base.iterdir():
+                files = sorted(d.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)[:3] if d.is_dir() else []
+                for f in files:
+                    try:
+                        with f.open(encoding="utf-8", errors="replace") as fh:
+                            for _ in range(40):
+                                line = fh.readline()
+                                if not line:
+                                    break
+                                m = re.search(r'"cwd":\s*"((?:[^"\\]|\\.)*)"', line)
+                                if m:
+                                    cwd = json.loads('"' + m.group(1) + '"')
+                                    if Path(cwd).is_dir():
+                                        seen[cwd] = max(seen.get(cwd, 0), f.stat().st_mtime)
+                                    break
+                    except (OSError, ValueError):
+                        continue
+            known = {p["path"] for p in db.q("SELECT path FROM projects")}
+            home = str(Path.home())
+            out = [{"path": k, "name": Path(k).name or k, "mtime": v} for k, v in seen.items()
+                   if k not in known and k.rstrip("\\/") != home and "worktrees" not in k]
+            return sorted(out, key=lambda x: -x["mtime"])[:30]
+        return await asyncio.to_thread(scan)
 
     @app.get("/api/browse", dependencies=[api])
     async def browse(path: str = ""):

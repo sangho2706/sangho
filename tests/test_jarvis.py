@@ -216,3 +216,16 @@ def test_create_reuses_leftover_and_cleans_on_failure(env, tmp_path, monkeypatch
     monkeypatch.setattr(gitops, "init_repo", boom)
     assert c.post("/api/projects", json={"name": "fresh", "create": True}).status_code == 400
     assert not (ws / "fresh").exists()
+
+
+def test_recent_folders(env, tmp_path, monkeypatch):
+    c, proj = env
+    home = tmp_path / "fakehome"
+    pdir = home / ".claude" / "projects" / "x"
+    pdir.mkdir(parents=True)
+    target = tmp_path / "myapp"
+    target.mkdir()
+    (pdir / "s.jsonl").write_text('{"type":"summary"}\n{"cwd": "' + str(target).replace("\\", "\\\\") + '", "a":1}\n')
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    r = c.get("/api/recent-folders").json()
+    assert [x["path"] for x in r] == [str(target)]
