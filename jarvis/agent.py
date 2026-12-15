@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from . import guard
+from .config import find_claude
 
 RULES = """당신은 Jarvis의 구현 에이전트입니다. 격리된 git 작업 폴더에서만 일합니다.
 - 승인된 명세의 범위 안에서만 변경하고, '건드리지 말 것' 항목은 절대 수정하지 않습니다.
@@ -50,7 +51,7 @@ class SDKAgent:
             permission_mode="plan" if readonly else "acceptEdits",
             can_use_tool=can_use_tool,
             system_prompt={"type": "preset", "preset": "claude_code", "append": RULES},
-            cli_path=__import__("shutil").which("claude"),
+            cli_path=find_claude(),
         )
         async with ClaudeSDKClient(options=opts) as client:
             await client.query(prompt)

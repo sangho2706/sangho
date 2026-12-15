@@ -35,3 +35,16 @@ def get_token() -> str:
     except OSError:
         pass
     return tok
+
+
+def find_claude() -> str | None:
+    """PATH에 없어도 기본 설치 위치(~/.local/bin)에서 claude 실행 파일을 찾는다."""
+    import shutil
+    p = shutil.which("claude")
+    if p:
+        return p
+    for n in ("claude.exe", "claude"):
+        f = Path.home() / ".local" / "bin" / n
+        if f.is_file():
+            return str(f)
+    return None
