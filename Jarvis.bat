@@ -18,11 +18,10 @@ if not exist ".venv\Scripts\python.exe" (
   if errorlevel 1 ( echo [ERROR] pip install failed & pause & exit /b 1 )
 )
 
-if "%ANTHROPIC_API_KEY%"=="" (
-  echo.
-  echo Enter your Anthropic API key ^(saved for next time^):
-  set /p ANTHROPIC_API_KEY=Key: 
-  setx ANTHROPIC_API_KEY "%ANTHROPIC_API_KEY%" >nul
+where claude >nul 2>nul
+if errorlevel 1 (
+  echo [NOTE] Claude Code login is needed once. Install: https://claude.com/product/claude-code  then run "claude" and log in.
+  echo        ^(Or set ANTHROPIC_API_KEY instead.^)
 )
 
 echo Starting Jarvis ...

@@ -91,7 +91,7 @@ async function homeView(app) {
   const list = await act(() => api("/projects")) || [];
   app.innerHTML = head("내 프로젝트") + `<main>
   <div class="row" style="margin-bottom:12px"><button class="pri grow" id="new">＋ 새 프로젝트 시작</button><button class="grow" id="add">📁 기존 프로젝트 연결</button></div>
-  ${S.state.has_api_key ? "" : `<div class="card" style="border-color:var(--warn)">⚠ 서버에 <code>ANTHROPIC_API_KEY</code>가 없어 대화가 동작하지 않습니다. PC에서 환경변수를 설정하고 서버를 다시 시작하세요.</div>`}
+  <div class="mut" style="margin-bottom:10px">Claude 연결: ${S.state.auth_mode === "api" ? "API 키" : "PC에 로그인된 Claude(구독)"}</div>
   ${list.map(p => `<div class="card click" data-id="${p.id}"><div class="row"><b class="grow">${esc(p.name)}</b>${p.active_tasks ? `<span class="chip run">작업 ${p.active_tasks}</span>` : ""}${p.git_ready ? "" : `<span class="chip warn">git 필요</span>`}${p.exists ? "" : `<span class="chip bad">폴더 없음</span>`}</div><div class="mut">${esc(p.path)}</div></div>`).join("") || `<p class="mut">아직 프로젝트가 없습니다. 새로 시작하거나 기존 폴더를 연결하세요.</p>`}</main>`;
   bindCfg();
   app.querySelectorAll(".card.click").forEach(c => c.onclick = () => location.hash = `#/p/${c.dataset.id}/chat`);

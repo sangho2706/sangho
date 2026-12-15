@@ -178,3 +178,24 @@ def test_guard_paths(tmp_path):
     assert guard.check_tool("Bash", {"command": "rm a.txt"}, tmp_path, True)  # plan: 읽기전용만
     (tmp_path / "link").symlink_to("/etc")
     assert guard.check_tool("Read", {"file_path": "link/passwd"}, tmp_path, False)
+
+
+def test_subscription_helpers():
+    from jarvis.chat import extract_json, transcript, SubscriptionChat
+    assert extract_json('설명\n```json\n{"title":"a","goal":"b"}\n```')["title"] == "a"
+    with pytest.raises(Exception):
+        extract_json("no json")
+    t = transcript([{"role": "user", "content": "A"}, {"role": "assistant", "content": "B"}, {"role": "user", "content": "C"}])
+    assert "사용자: A" in t and t.endswith("C")
+    assert SubscriptionChat()._opts("claude-sonnet-5-5", "s").disallowed_tools
+
+
+def test_subscription_live_optional():
+    """로그인된 Claude가 있는 환경에서만 실제 호출을 검증."""
+    import asyncio
+    from jarvis.chat import SubscriptionChat
+    try:
+        out = asyncio.run(SubscriptionChat()._text("claude-sonnet-5-5", "한국어로 짧게", "안녕이라고만 답해"))
+    except Exception as e:  # 로그인 없음 등
+        pytest.skip(str(e))
+    assert out.strip()

@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import context, gitops
 from .agent import SDKAgent
 from .bus import Bus
-from .chat import AnthropicChat, ChatError, to_api_messages
+from .chat import ChatError, default_chat, to_api_messages
 from .config import CHAT_MODELS, EFFORTS, HOME, IMPL_MODELS, get_token
 from .db import DB
 from .tasks import Orchestrator
@@ -26,7 +26,7 @@ def create_app(db_path=None, chat=None, agent=None, token=None) -> FastAPI:
     app = FastAPI(title="Jarvis")
     db = DB(db_path or HOME / "jarvis.db")
     bus = Bus()
-    chat = chat or AnthropicChat()
+    chat = chat or default_chat()
     orch = Orchestrator(db, bus, agent or SDKAgent())
     tok = token or get_token()
     streaming: dict[int, asyncio.Task] = {}
@@ -59,7 +59,7 @@ def create_app(db_path=None, chat=None, agent=None, token=None) -> FastAPI:
     @app.get("/api/state", dependencies=[api])
     async def state():
         return {"settings": db.settings(), "chat_models": CHAT_MODELS, "impl_models": IMPL_MODELS, "efforts": EFFORTS,
-                "has_api_key": bool(os.environ.get("ANTHROPIC_API_KEY"))}
+                "has_api_key": bool(os.environ.get("ANTHROPIC_API_KEY")), "auth_mode": "api" if os.environ.get("ANTHROPIC_API_KEY") else "login"}
 
     @app.put("/api/settings", dependencies=[api])
     async def put_settings(body: dict):

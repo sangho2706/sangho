@@ -94,3 +94,95 @@ def to_api_messages(rows: list[dict], budget=150_000) -> list[dict]:
         while out and out[0]["role"] != "user":
             total -= len(out.pop(0)["content"])
     return out
+
+
+# ---------------------------------------------------------------------------
+# 구독 로그인 방식: API 키 없이 PC에 로그인된 Claude(Claude Code)로 대화한다.
+# ---------------------------------------------------------------------------
+NO_TOOLS = ["Bash", "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "WebFetch", "WebSearch", "Task",
+            "NotebookEdit", "TodoWrite", "LS"]
+
+
+def transcript(messages: list[dict]) -> str:
+    out = []
+    for m in messages[:-1]:
+        out.append(("사용자: " if m["role"] == "user" else "Jarvis: ") + m["content"])
+    last = messages[-1]["content"] if messages else ""
+    hist = "\n\n".join(out)
+    return (f"[지금까지의 대화]\n{hist}\n\n[사용자의 새 메시지]\n{last}" if hist else last)
+
+
+def extract_json(text: str) -> dict:
+    import re
+    t = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+    a, b = t.find("{"), t.rfind("}")
+    if a < 0 or b < a:
+        raise ChatError("명세서를 해석하지 못했습니다. 다시 시도하세요.")
+    try:
+        return json.loads(t[a:b + 1])
+    except json.JSONDecodeError as e:
+        raise ChatError(f"명세서 형식 오류: {e}") from e
+
+
+class SubscriptionChat:
+    """claude_agent_sdk(로그인된 Claude Code)를 도구 없이 대화 전용으로 사용."""
+
+    def _opts(self, model, system):
+        import tempfile
+        from claude_agent_sdk import ClaudeAgentOptions
+        return ClaudeAgentOptions(model=model, system_prompt=system, max_turns=1, cwd=tempfile.gettempdir(),
+                                  disallowed_tools=NO_TOOLS, include_partial_messages=True)
+
+    async def _run(self, model, system, prompt) -> AsyncIterator[str]:
+        try:
+            from claude_agent_sdk import (AssistantMessage, CLINotFoundError, ResultMessage, StreamEvent,
+                                          TextBlock, query)
+        except ImportError as e:  # pragma: no cover
+            raise ChatError("claude-agent-sdk 패키지가 필요합니다.") from e
+        got, final = False, ""
+        try:
+            async for m in query(prompt=prompt, options=self._opts(model, system)):
+                if isinstance(m, StreamEvent):
+                    ev = m.event or {}
+                    d = ev.get("delta") or {}
+                    if ev.get("type") == "content_block_delta" and d.get("type") == "text_delta":
+                        got = True
+                        yield d.get("text", "")
+                elif isinstance(m, AssistantMessage):
+                    final = "".join(b.text for b in m.content if isinstance(b, TextBlock))
+                elif isinstance(m, ResultMessage) and m.is_error:
+                    raise ChatError((m.result or "Claude 오류") + "  (PC에서 `claude` 로그인 상태를 확인하세요)")
+        except CLINotFoundError as e:
+            raise ChatError("Claude Code가 설치/로그인되어 있지 않습니다. PC에서 Claude Code를 설치하고 `claude`를 실행해 로그인하세요.") from e
+        if not got and final:
+            yield final
+
+    async def _text(self, model, system, prompt) -> str:
+        return "".join([t async for t in self._run(model, system, prompt)])
+
+    async def stream(self, model, context, messages):
+        async for t in self._run(model, SYSTEM.format(context=context), transcript(messages)):
+            yield t
+
+    async def spec(self, model, context, messages):
+        schema = json.dumps(SPEC_TOOL["input_schema"]["properties"], ensure_ascii=False)
+        ask = ("\n\n---\n지금까지의 대화를 구현 작업 명세서로 정리하세요. 대화에 없는 내용은 지어내지 말고 미정은 open_questions에 넣으세요. "
+               "다른 말 없이 아래 키를 가진 JSON 객체 하나만 출력하세요(배열 키는 문자열 배열, test_command는 문자열):\n" + schema)
+        txt = await self._text(model, SYSTEM.format(context=context), transcript(messages) + ask)
+        d = extract_json(txt)
+        for k in ("title", "goal"):
+            d.setdefault(k, "")
+        for k in ("scope", "steps", "acceptance", "out_of_scope", "open_questions"):
+            d[k] = [str(x) for x in d.get(k) or []]
+        d["test_command"] = str(d.get("test_command") or "")
+        return d
+
+    async def memory(self, model, context, messages, old):
+        ask = ("\n\n---\n이 대화에서 확정된 목표·결정사항·규칙·할 일을 기존 프로젝트 기억에 합쳐 갱신본 전체를 마크다운으로만 출력하세요(설명 없이). "
+               "확정되지 않은 추측은 넣지 마세요.\n\n[기존 기억]\n" + (old or "(없음)"))
+        return (await self._text(model, SYSTEM.format(context=context), transcript(messages) + ask)).strip()
+
+
+def default_chat():
+    """API 키가 있으면 API, 없으면 로그인된 Claude(구독)를 사용."""
+    return AnthropicChat() if os.environ.get("ANTHROPIC_API_KEY") else SubscriptionChat()
