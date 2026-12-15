@@ -1,0 +1,275 @@
+"""작업 오케스트레이터: 명세 → 계획(읽기전용) → [승인] → 실행 → 검증 → [diff 승인] → 병합."""
+import asyncio
+import json
+import os
+from pathlib import Path
+
+from . import gitops
+from .agent import AgentResult
+from .config import HOME
+
+ACTIVE = ("queued", "planning", "executing", "verifying")
+
+
+def spec_text(s: dict) -> str:
+    def lst(k):
+        return "\n".join(f"- {x}" for x in s.get(k) or []) or "- (없음)"
+    return (f"# {s.get('title','')}\n\n## 목표\n{s.get('goal','')}\n\n## 대상 범위\n{lst('scope')}\n\n"
+            f"## 구현 단계\n{lst('steps')}\n\n## 완료 조건\n{lst('acceptance')}\n\n"
+            f"## 건드리지 말 것\n{lst('out_of_scope')}\n\n## 검증 명령\n{s.get('test_command') or '(없음)'}")
+
+
+class Orchestrator:
+    def __init__(self, db, bus, agent):
+        self.db, self.bus, self.agent = db, bus, agent
+        self.running: dict[int, asyncio.Task] = {}
+        self.locks: dict[int, asyncio.Lock] = {}
+        for t in self.db.q("SELECT id FROM tasks WHERE status IN ('queued','planning','executing','verifying')"):
+            self.db.update("tasks", t["id"], status="failed", error="서버가 재시작되어 중단됨. '다시 시도'로 이어서 할 수 있습니다.")
+
+    # ---------- helpers
+    def task(self, tid):
+        t = self.db.one("SELECT * FROM tasks WHERE id=?", (tid,))
+        if t:
+            t["spec"] = json.loads(t["spec"] or "{}")
+        return t
+
+    def _set(self, tid, **f):
+        f["updated"] = self.db.now()
+        self.db.update("tasks", tid, **f)
+        t = self.task(tid)
+        self.bus.publish({"type": "task.update", "task": self.brief(t)})
+
+    @staticmethod
+    def brief(t):
+        return {k: t[k] for k in ("id", "project_id", "title", "status", "model", "effort", "branch", "error",
+                                  "cost", "updated", "require_plan")}
+
+    def log(self, tid, kind, text):
+        ts = self.db.now()
+        self.db.x("INSERT INTO task_events(task_id,ts,kind,text) VALUES(?,?,?,?)", (tid, ts, kind, text))
+        self.bus.publish({"type": "task.log", "task_id": tid, "kind": kind, "text": text, "ts": ts})
+
+    def _start(self, tid, coro):
+        t = asyncio.create_task(coro)
+        self.running[tid] = t
+        t.add_done_callback(lambda _t: self.running.pop(tid, None))
+
+    def _lock(self, pid):
+        return self.locks.setdefault(pid, asyncio.Lock())
+
+    # ---------- public API
+    async def create(self, project, spec: dict, conv_id, model, effort, require_plan: bool) -> dict:
+        path = project["path"]
+        if not await gitops.ready(path):
+            raise ValueError("이 프로젝트는 git 저장소(커밋 1개 이상)가 아닙니다. 프로젝트 화면에서 'git 초기화'를 먼저 하세요.")
+        base_branch = await gitops.current_branch(path)
+        base_commit = await gitops.head(path)
+        now = self.db.now()
+        tid = self.db.x(
+            "INSERT INTO tasks(project_id,conv_id,title,spec,status,model,effort,require_plan,base_branch,base_commit,created,updated)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (project["id"], conv_id, spec.get("title") or "작업", json.dumps(spec, ensure_ascii=False), "queued",
+             model, effort, int(require_plan), base_branch, base_commit, now, now))
+        branch = f"jarvis/task-{tid}"
+        wt = HOME / "worktrees" / str(project["id"]) / f"task-{tid}"
+        self.db.update("tasks", tid, branch=branch, worktree=str(wt))
+        self.log(tid, "info", f"작업 생성 · 모델 {model} · effort {effort} · 기준 {base_branch}@{base_commit[:8]}")
+        self._start(tid, self._plan_phase(tid, project, ""))
+        return self.task(tid)
+
+    async def approve_plan(self, tid):
+        t = self._need(tid, "plan_review")
+        self._start(tid, self._exec_phase(tid, self._project(t), "승인된 계획대로 구현하세요."))
+
+    async def revise_plan(self, tid, feedback: str):
+        t = self._need(tid, "plan_review")
+        self.log(tid, "user", f"계획 수정 요청: {feedback}")
+        self._start(tid, self._plan_phase(tid, self._project(t), feedback))
+
+    async def request_changes(self, tid, text: str):
+        t = self._need(tid, "review")
+        self.log(tid, "user", f"추가 수정 요청: {text}")
+        self._start(tid, self._exec_phase(tid, self._project(t), f"리뷰어 추가 요청(이 요청 범위만 반영):\n{text}"))
+
+    async def retry(self, tid):
+        t = self._need(tid, "failed")
+        proj = self._project(t)
+        if t["plan"]:
+            self._start(tid, self._exec_phase(tid, proj, "이전 시도가 중단되었습니다. 현재 작업 폴더 상태를 확인하고 이어서 완료하세요."))
+        else:
+            self._start(tid, self._plan_phase(tid, proj, ""))
+
+    async def cancel(self, tid):
+        t = self.running.get(tid)
+        if t:
+            t.cancel()
+        else:
+            raise ValueError("실행 중인 작업이 아닙니다.")
+
+    async def merge(self, tid):
+        t = self._need(tid, "review")
+        proj = self._project(t)
+        branch_now = await gitops.current_branch(proj["path"])
+        if branch_now != t["base_branch"]:
+            raise ValueError(f"프로젝트가 '{branch_now}' 브랜치에 있습니다. '{t['base_branch']}'로 돌아온 뒤 병합하세요.")
+        await gitops.merge(proj["path"], t["branch"], f"Jarvis: {t['title']} (task-{tid})")
+        await gitops.remove_worktree(proj["path"], Path(t["worktree"]), t["branch"])
+        summ = (t["summary"] or "")[:300].replace("\n", " ")
+        mem = (proj.get("memory") or "").rstrip()
+        stamp = __import__("time").strftime("%Y-%m-%d")
+        self.db.update("projects", proj["id"], memory=f"{mem}\n- [{stamp}] 작업 병합: {t['title']} — {summ}".strip())
+        self.log(tid, "info", "병합 완료")
+        self._set(tid, status="merged")
+
+    async def discard(self, tid):
+        t = self.task(tid)
+        if t["status"] in ACTIVE:
+            raise ValueError("실행 중인 작업은 먼저 취소하세요.")
+        if t["status"] in ("merged", "discarded"):
+            raise ValueError("이미 종료된 작업입니다.")
+        proj = self._project(t)
+        await gitops.remove_worktree(proj["path"], Path(t["worktree"]), t["branch"])
+        self.log(tid, "info", "폐기됨(원본 프로젝트는 변경되지 않음)")
+        self._set(tid, status="discarded")
+
+    async def diff(self, tid) -> dict:
+        t = self.task(tid)
+        wt = Path(t["worktree"] or "")
+        if not wt.exists():
+            return {"stat": "", "diff": "", "files": []}
+        base = t["base_commit"]
+        if t["status"] == "review":
+            await gitops.commit_all(wt, f"Jarvis: {t['title']}")
+        return {"stat": await gitops.diff_stat(wt, base), "diff": await gitops.diff(wt, base),
+                "files": await gitops.changed_files(wt, base)}
+
+    # ---------- internals
+    def _need(self, tid, status):
+        t = self.task(tid)
+        if not t:
+            raise ValueError("작업을 찾을 수 없습니다.")
+        if t["status"] != status:
+            raise ValueError(f"현재 상태({t['status']})에서는 할 수 없는 동작입니다.")
+        if tid in self.running:
+            raise ValueError("이미 실행 중입니다.")
+        return t
+
+    def _project(self, t):
+        return self.db.one("SELECT * FROM projects WHERE id=?", (t["project_id"],))
+
+    def _events(self, tid):
+        def cb(kind, text):
+            self.log(tid, kind, text)
+        return cb
+
+    async def _ensure_worktree(self, t, proj):
+        wt = Path(t["worktree"])
+        if wt.exists():
+            # 다른 프로젝트/이전 설치에서 남은 폴더를 재사용하지 않도록 소속 확인
+            mine = (await gitops.git(proj["path"], "rev-parse", "--git-common-dir")).strip()
+            theirs = (await gitops.git(wt, "rev-parse", "--git-common-dir", check=False)).strip()
+            same = theirs and os.path.realpath(os.path.join(proj["path"], mine)) == os.path.realpath(os.path.join(str(wt), theirs))
+            if not same:
+                raise RuntimeError(f"작업 폴더가 이 프로젝트의 것이 아닙니다(이전 설치 잔여물?): {wt} — 폴더를 지운 뒤 다시 시도하세요.")
+            return wt
+        await gitops.git(proj["path"], "worktree", "prune", check=False)
+        if await _branch_exists(proj["path"], t["branch"]):
+            await gitops.git(proj["path"], "worktree", "add", str(wt), t["branch"])
+        else:
+            await gitops.worktree_add(proj["path"], wt, t["branch"], t["base_commit"])
+        return wt
+
+    def _prefix(self, t, proj):
+        mem = proj.get("memory") or ""
+        return (f"[프로젝트 기억]\n{mem}\n\n" if mem else "") + "[승인된 작업 명세]\n" + spec_text(t["spec"])
+
+    async def _plan_phase(self, tid, proj, feedback):
+        async with self._lock(proj["id"]):
+            try:
+                t = self.task(tid)
+                self._set(tid, status="planning", error="")
+                wt = await self._ensure_worktree(t, proj)
+                self.log(tid, "info", "계획 수립 중(읽기 전용) …")
+                prompt = (self._prefix(t, proj) + "\n\n위 명세를 구현하기 위해 코드베이스를 조사하고, 수정할 파일·단계·위험·검증 방법을 담은 "
+                          "구체적인 구현 계획을 세우세요. 파일을 수정하지 마세요. 마지막에 ExitPlanMode로 계획을 제출하세요.")
+                if feedback:
+                    prompt += f"\n\n[이전 계획]\n{t['plan']}\n\n[사용자 피드백 — 반영해서 계획을 다시 세우세요]\n{feedback}"
+                s = self.db.settings()
+                r: AgentResult = await self.agent.run(cwd=wt, model=t["model"], effort=t["effort"], prompt=prompt,
+                                                      mode="plan", max_turns=min(s["max_turns"], 30), on_event=self._events(tid))
+                if r.error:
+                    raise RuntimeError(r.error)
+                self._set(tid, plan=r.plan or r.text, cost=t["cost"] + r.cost)
+                if t["require_plan"]:
+                    self._set(tid, status="plan_review")
+                    self.log(tid, "info", "계획 완성 — 승인을 기다립니다.")
+                else:
+                    await self._exec_phase_inner(tid, proj, "계획대로 구현하세요.")
+            except asyncio.CancelledError:
+                self._set(tid, status="cancelled", error="사용자가 취소함")
+                self.log(tid, "warn", "취소됨")
+            except Exception as e:  # noqa: BLE001
+                self._set(tid, status="failed", error=str(e)[:500])
+                self.log(tid, "error", str(e)[:500])
+
+    async def _exec_phase(self, tid, proj, instruction):
+        async with self._lock(proj["id"]):
+            await self._exec_phase_inner(tid, proj, instruction)
+
+    async def _exec_phase_inner(self, tid, proj, instruction):
+        try:
+            t = self.task(tid)
+            s = self.db.settings()
+            self._set(tid, status="executing", error="")
+            wt = await self._ensure_worktree(t, proj)
+            plan = f"\n\n[승인된 계획]\n{t['plan']}" if t["plan"] else ""
+            prompt = f"{self._prefix(t, proj)}{plan}\n\n[지시]\n{instruction}\n\n끝나면 변경 내용·검증 결과·확인이 필요한 점을 요약 보고하세요."
+            cost = t["cost"]
+            res = AgentResult()
+            for rnd in range(s["fix_rounds"] + 1):
+                self.log(tid, "info", "구현 중 …" if rnd == 0 else f"검증 실패 수정 라운드 {rnd}/{s['fix_rounds']} …")
+                res = await self.agent.run(cwd=wt, model=t["model"], effort=t["effort"], prompt=prompt, mode="exec",
+                                           max_turns=s["max_turns"], on_event=self._events(tid))
+                cost += res.cost
+                if res.error:
+                    raise RuntimeError(res.error)
+                await gitops.commit_all(wt, f"Jarvis: {t['title']}")
+                test_cmd = (t["spec"].get("test_command") or self._project(t).get("test_command") or "").strip()
+                if not test_cmd:
+                    self._set(tid, test_result="(검증 명령 없음)")
+                    break
+                self._set(tid, status="verifying")
+                ok, out = await _run_test(test_cmd, wt)
+                self._set(tid, test_result=f"{'통과' if ok else '실패'}: {test_cmd}\n{out[-4000:]}")
+                self.log(tid, "info" if ok else "warn", f"검증 {'통과' if ok else '실패'}: {test_cmd}")
+                if ok:
+                    break
+                self._set(tid, status="executing")
+                prompt = f"검증 명령 `{test_cmd}` 이 실패했습니다. 원인을 찾아 범위 안에서 수정하세요.\n\n출력:\n{out[-4000:]}"
+            summary = res.text or "(에이전트 요약 없음)"
+            if res.denied:
+                summary += "\n\n[차단된 시도]\n" + "\n".join(res.denied[:10])
+            self._set(tid, status="review", summary=summary, cost=cost)
+            self.log(tid, "info", "구현 완료 — diff 검토를 기다립니다.")
+        except asyncio.CancelledError:
+            self._set(tid, status="cancelled", error="사용자가 취소함")
+            self.log(tid, "warn", "취소됨")
+        except Exception as e:  # noqa: BLE001
+            self._set(tid, status="failed", error=str(e)[:500])
+            self.log(tid, "error", str(e)[:500])
+
+
+async def _branch_exists(path, branch) -> bool:
+    return bool((await gitops.git(path, "branch", "--list", branch, check=False)).strip())
+
+
+async def _run_test(cmd: str, cwd) -> tuple[bool, str]:
+    try:
+        p = await asyncio.create_subprocess_shell(cmd, cwd=str(cwd), stdout=asyncio.subprocess.PIPE,
+                                                  stderr=asyncio.subprocess.STDOUT)
+        out, _ = await asyncio.wait_for(p.communicate(), timeout=900)
+        return p.returncode == 0, out.decode(errors="replace")
+    except asyncio.TimeoutError:
+        p.kill()
+        return False, "시간 초과(15분)"

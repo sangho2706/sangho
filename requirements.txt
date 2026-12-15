@@ -1,0 +1,6 @@
+fastapi>=0.110
+uvicorn>=0.29
+anthropic>=0.40
+claude-agent-sdk>=0.2
+# 선택: PC 전용 창 (없으면 브라우저로 열림)
+# pywebview

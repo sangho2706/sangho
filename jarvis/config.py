@@ -1,0 +1,37 @@
+"""설정/상수. 데이터는 JARVIS_HOME(기본 ~/.jarvis)에 저장된다."""
+import os
+import secrets
+from pathlib import Path
+
+HOME = Path(os.environ.get("JARVIS_HOME", Path.home() / ".jarvis"))
+HOME.mkdir(parents=True, exist_ok=True)
+
+CHAT_MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"]
+IMPL_MODELS = ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"]
+EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+
+DEFAULT_SETTINGS = {
+    "chat_model": "claude-sonnet-5-5",
+    "impl_model": "claude-opus-5-5",
+    "effort": "high",
+    "workspace": str(Path.home() / "JarvisProjects"),
+    "max_turns": 60,
+    "require_plan_approval": True,
+    "fix_rounds": 2,
+}
+
+
+def get_token() -> str:
+    env = os.environ.get("JARVIS_TOKEN")
+    if env:
+        return env
+    f = HOME / "token"
+    if f.exists():
+        return f.read_text().strip()
+    tok = secrets.token_urlsafe(24)
+    f.write_text(tok)
+    try:
+        f.chmod(0o600)
+    except OSError:
+        pass
+    return tok

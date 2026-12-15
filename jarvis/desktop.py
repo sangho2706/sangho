@@ -1,0 +1,38 @@
+"""PC 앱: 서버를 백그라운드로 띄우고 전용 창(pywebview)으로 연다. pywebview가 없으면 브라우저로 연다."""
+import threading
+import time
+import webbrowser
+
+import uvicorn
+
+from .config import get_token
+from .server import create_app
+
+PORT = 8765
+
+
+def main():
+    cfg = uvicorn.Config(create_app(), host="0.0.0.0", port=PORT, log_level="warning")
+    server = uvicorn.Server(cfg)
+    threading.Thread(target=server.run, daemon=True).start()
+    while not server.started:
+        time.sleep(0.1)
+    from .__main__ import lan_ip
+    print(f"PC: http://127.0.0.1:{PORT} | 폰: http://{lan_ip()}:{PORT} | 토큰: {get_token()}")
+    url = f"http://127.0.0.1:{PORT}/"
+    try:
+        import webview  # pip install pywebview
+        webview.create_window("Jarvis", url, width=1100, height=800)
+        webview.start()
+    except ImportError:
+        webbrowser.open(url)
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            pass
+    server.should_exit = True
+
+
+if __name__ == "__main__":
+    main()
