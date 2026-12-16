@@ -4,12 +4,13 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from . import guard
-from .config import find_claude
+from .config import NO_PERSIST, find_claude, os_info
 
 RULES = """당신은 Jarvis의 구현 에이전트입니다. 격리된 git 작업 폴더에서만 일합니다.
 - 승인된 명세의 범위 안에서만 변경하고, '건드리지 말 것' 항목은 절대 수정하지 않습니다.
 - 변경은 최소·정확하게, 기존 코드 스타일과 구조를 따릅니다. 요청 밖의 리팩터링·정리 금지.
 - git commit/push/브랜치 조작은 하지 않습니다(Jarvis가 처리).
+- node_modules/.venv 같은 의존성 폴더는 원본과 공유될 수 있으니 패키지 설치/삭제를 하지 말고, 새 의존성이 필요하면 최종 보고에 적습니다.
 - 확신이 없으면 추측해서 고치지 말고 최종 보고에 '확인 필요'로 적습니다.
 - 가능하면 테스트를 추가/실행해 완료 조건을 실제로 검증하고, 결과를 솔직히 보고합니다. 실패를 숨기지 마세요."""
 
@@ -50,8 +51,8 @@ class SDKAgent:
             model=model, effort=effort, cwd=str(cwd), max_turns=max_turns,
             permission_mode="plan" if readonly else "acceptEdits",
             can_use_tool=can_use_tool,
-            system_prompt={"type": "preset", "preset": "claude_code", "append": RULES},
-            cli_path=find_claude(),
+            system_prompt={"type": "preset", "preset": "claude_code", "append": RULES + f"\n- 이 PC의 OS: {os_info()}. 명령/테스트는 이 OS에 맞게 실행합니다."},
+            cli_path=find_claude(), extra_args=dict(NO_PERSIST),
         )
         async with ClaudeSDKClient(options=opts) as client:
             await client.query(prompt)

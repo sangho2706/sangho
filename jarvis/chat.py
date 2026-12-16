@@ -171,11 +171,11 @@ class SubscriptionChat:
     """claude_agent_sdk(로그인된 Claude Code)를 도구 없이 대화 전용으로 사용."""
 
     def _opts(self, model, system):
-        import tempfile
         from claude_agent_sdk import ClaudeAgentOptions
-        from .config import find_claude
-        return ClaudeAgentOptions(model=model, system_prompt=system, max_turns=1, cwd=tempfile.gettempdir(),
+        from .config import NO_PERSIST, SANDBOX, find_claude
+        return ClaudeAgentOptions(model=model, system_prompt=system, max_turns=1, cwd=str(SANDBOX),
                                   disallowed_tools=NO_TOOLS, include_partial_messages=True,
+                                  extra_args=dict(NO_PERSIST), setting_sources=[],
                                   cli_path=find_claude())  # 로그인한 그 claude를 사용(없으면 SDK 내장)
 
     async def _run(self, model, system, prompt) -> AsyncIterator[str]:

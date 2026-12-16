@@ -1,7 +1,8 @@
 "use strict";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const S = { token: localStorage.getItem("jv_token") || "", state: null, es: null, online: false, chatStream: {} };
+const S = { token: localStorage.getItem("jv_token") || "", state: null, es: null, online: false, chatStream: {}, draft: {} };
+const FINE = matchMedia("(pointer: fine)").matches;  // PC(마우스): Enter 전송 / 휴대폰: 전송 버튼
 const STATUS = {
   queued: ["대기", "run"], planning: ["계획 수립 중", "run"], plan_review: ["계획 승인 대기", "warn"], executing: ["구현 중", "run"],
   verifying: ["검증 중", "run"], review: ["diff 검토 대기", "warn"], merged: ["병합됨", "ok"], discarded: ["폐기", ""],
@@ -67,10 +68,13 @@ function onEvent(ev) {
     if (el) { S.chatStream[ev.msg_id] = (S.chatStream[ev.msg_id] || el.dataset.raw || "") + ev.text; el.dataset.raw = S.chatStream[ev.msg_id]; el.innerHTML = md(S.chatStream[ev.msg_id]); scrollMsgs(); }
   } else if (ev.type === "chat.done" || ev.type === "chat.error") {
     if (ev.error) toast("⚠ " + ev.error);
+    if (ev.type === "chat.done" && S.cur && S.cur.cid === ev.conv_id && localStorage.getItem("jv_tts") === "1")
+      speak(S.chatStream[ev.msg_id] || document.querySelector(`[data-mid="${ev.msg_id}"]`)?.dataset.raw || "");
     if (document.querySelector(`[data-mid="${ev.msg_id}"]`) || (S.cur && S.cur.cid === ev.conv_id && $("#side"))) route();
     if (ev.type === "chat.done") notify("Jarvis", "답변이 도착했습니다");
   } else if (ev.type === "conv.project") {
     if (S.cur && S.cur.cid === ev.conv_id) { Object.assign(S.cur.conv, { project_id: ev.project_id, locked: ev.locked ? 1 : 0, guess_reason: ev.reason }); renderSide(); }
+  } else if (ev.type === "chat.status") { if (S.cur && S.cur.cid === ev.conv_id) toast(ev.text);
   } else if (ev.type === "approval.request") { showApproval(ev);
   } else if (ev.type === "approval.done") { document.getElementById("ap_" + ev.id)?.remove();
   } else if (ev.type === "task.deleted") { if (location.hash.startsWith(`#/p/${ev.project_id}/tasks`)) route();
@@ -110,6 +114,7 @@ function startWake(SR) {
   const arm = () => { clearTimeout(timer); timer = setTimeout(flush, holdMs()); };
   rec.onstart = () => cap("🟢 듣는 중… 말씀하세요");
   rec.onresult = e => {
+    if (S.speaking || Date.now() - (S.speakEnd || 0) < 900) return;  // 답변을 읽어 주는 소리를 내 말로 착각하지 않게
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const t = e.results[i][0].transcript.trim();
       if (!e.results[i].isFinal) { cap("🎤 " + [...buf, t].join(" ") + " …"); arm(); continue; }
@@ -128,6 +133,16 @@ function looksLikeCommand(t) {
   if (t.length < 3 || t.length > 200) return false;
   return /(해\s*줘|해줘|해\s*주세요|줘|주세요|해봐|해라|하자|켜|꺼|열어|닫아|찾아|알려|보여|만들|바꿔|변경|설정|설치|삭제|지워|실행|정리|확인|읽어|써\s*줘|해$|요\?$|까\?$|니\?$|나\?$|뭐|어디|언제|왜|어떻게|\?)/.test(t);
 }
+// 답변 읽어 주기(TTS). 마크다운/코드는 빼고 앞부분만 읽는다.
+function speak(text) {
+  const ss = window.speechSynthesis; if (!ss || !text) return;
+  let t = text.replace(/```[\s\S]*?```/g, " 코드는 화면을 확인하세요. ").replace(/`([^`]*)`/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/https?:\/\/\S+/g, " 링크 ").replace(/[#*_>|~]+/g, " ").replace(/^\s*[-•]\s+/gm, "").replace(/\s+/g, " ").trim();
+  if (t.length > 400) t = t.slice(0, 400).replace(/[^.!?。\n]*$/, "") + " … 나머지는 화면을 확인하세요.";
+  ss.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = "ko-KR"; u.rate = 1.05;
+  u.onstart = () => { S.speaking = true; }; u.onend = u.onerror = () => { S.speaking = false; S.speakEnd = Date.now(); };
+  ss.speak(u);
+}
 const cap = t => { const c = document.getElementById("cap"); if (c) c.textContent = t; };
 function stopWake() { S.wakeOn = false; const r = S.rec; S.rec = null; try { r?.stop(); } catch (_) { } }
 const shownApprovals = new Set();
@@ -135,10 +150,12 @@ function showApproval(ev) {
   if (shownApprovals.has(ev.id)) return; shownApprovals.add(ev.id);
   const m = document.createElement("div"); m.className = "modal"; m.id = "ap_" + ev.id;
   m.innerHTML = `<div><h3>🛡 PC 작업 허용할까요?</h3><p class="mut">Claude가 이 PC에서 아래 작업을 하려고 합니다 (${esc(ev.tool)})</p><div class="log" style="max-height:30vh">${esc(ev.summary)}</div>
-  <div class="row" style="margin-top:14px"><button class="pri grow" id="al">허용</button><button class="bad grow" id="dn">거부</button></div></div>`;
+  <div class="row" style="margin-top:14px"><button class="pri grow" id="al">허용</button><button class="bad grow" id="dn">거부</button></div>
+  <button class="ghost" id="tr" style="width:100%;margin-top:8px">허용 + 이 대화에서 30분간 묻지 않기</button>
+  <p class="mut" style="margin:6px 0 0">위험한 시스템 명령(포맷·레지스트리 삭제 등)은 이 설정과 상관없이 항상 차단됩니다.</p></div>`;
   document.body.appendChild(m);
-  const send = allow => { api("/approvals/" + ev.id, "POST", { allow }).catch(e => toast("⚠ " + e.message)); m.remove(); };
-  $("#al", m).onclick = () => send(true); $("#dn", m).onclick = () => send(false);
+  const send = (allow, trust_minutes = 0) => { api("/approvals/" + ev.id, "POST", { allow, trust_minutes }).catch(e => toast("⚠ " + e.message)); m.remove(); };
+  $("#al", m).onclick = () => send(true); $("#dn", m).onclick = () => send(false); $("#tr", m).onclick = () => send(true, 30);
   notify("Jarvis", "PC 작업 허용 확인이 필요합니다");
 }
 function notify(t, b) { try { if (document.hidden && Notification.permission === "granted") new Notification(t, { body: b, icon: "/icon-192.png" }); } catch (_) { } }
@@ -184,13 +201,18 @@ function renderSide() {
   ${c.locked ? `<button id="unlock" style="margin-top:8px;width:100%">🤖 다시 자동으로 추측하게 하기</button>` : ""}
   ${cur ? `<div class="row" style="margin-top:8px"><button class="grow" id="gt">🛠 작업 ${cur.active_tasks ? `(${cur.active_tasks})` : ""}</button><button class="grow" id="gm">🧠 기억</button></div>` : ""}</div>
   <h4>내 프로젝트 ${projects.length}개</h4>
-  ${projects.map(p => `<div class="card click ${p.id === c.project_id ? "sel" : ""}" data-pid="${p.id}" style="padding:10px"><div class="row"><b class="grow">${esc(p.name)}</b>${p.active_tasks ? `<span class="chip run">작업 ${p.active_tasks}</span>` : ""}${p.git_ready ? "" : `<span class="chip warn">git 필요</span>`}${p.exists ? "" : `<span class="chip bad">폴더 없음</span>`}</div><div class="mut" style="font-size:11px">${esc(p.path)}</div></div>`).join("") || `<p class="mut">아직 프로젝트가 없어요. 아래에서 만들거나 연결하세요.</p>`}
+  ${projects.map(p => `<div class="card click ${p.id === c.project_id ? "sel" : ""}" data-pid="${p.id}" style="padding:10px"><div class="row"><b class="grow">${esc(p.name)}</b>${p.active_tasks ? `<span class="chip run">작업 ${p.active_tasks}</span>` : ""}${p.git_ready ? "" : `<span class="chip warn">git 필요</span>`}${p.exists ? "" : `<span class="chip bad">폴더 없음</span>`}<button class="ghost xs" data-del="${p.id}" title="연결 해제 (폴더·파일은 그대로)">✕</button></div><div class="mut" style="font-size:11px">${esc(p.path)}</div></div>`).join("") || `<p class="mut">아직 프로젝트가 없어요. 아래에서 만들거나 연결하세요.</p>`}
   <div class="row" style="margin-top:6px"><button id="newp" class="pri grow">＋ 새 프로젝트</button><button id="addp" class="grow">📁 기존 연결</button></div>`;
   $("#pickp").onchange = e => act(() => selectProject(e.target.value ? +e.target.value : null));
   $("#unlock")?.addEventListener("click", () => act(() => api("/conversations/" + c.id, "PATCH", { project_id: null, locked: false }).then(x => { Object.assign(S.cur.conv, x); renderSide(); }), "다시 자동으로 추측해요"));
   $("#gt")?.addEventListener("click", () => location.hash = `#/p/${cur.id}/tasks`);
   $("#gm")?.addEventListener("click", () => location.hash = `#/p/${cur.id}/memory`);
   el.querySelectorAll("[data-pid]").forEach(d => d.onclick = () => act(() => selectProject(+d.dataset.pid)));
+  el.querySelectorAll("[data-del]").forEach(b => b.onclick = e => {
+    e.stopPropagation(); const p = projects.find(x => x.id === +b.dataset.del);
+    if (!confirm(`'${p.name}' 연결을 해제할까요?\n폴더와 파일은 그대로 남고, Jarvis 목록에서만 빠집니다.`)) return;
+    act(async () => { await api("/projects/" + p.id, "DELETE"); route(); }, "연결 해제됨");
+  });
   $("#newp").onclick = newProjectModal; $("#addp").onclick = connectProjectModal;
 }
 
@@ -202,13 +224,14 @@ async function homeView(app, cid) {
   api("/approvals").then(l => l.forEach(showApproval)).catch(() => { });
   S.cur = { cid, conv: c, projects };
   const streaming = c.messages.some(m => m.status === "streaming");
+  const hadFocus = document.activeElement?.id === "in";  // 답변 도착 등으로 다시 그려도 입력 중이던 글/커서 유지
   app.innerHTML = head("Jarvis") + `<main style="padding:0;overflow:hidden"><div class="split"><section class="chatcol"><div class="chat">
     <div class="row" style="padding:8px 14px;border-bottom:1px solid var(--line)"><select id="cv" class="grow">${convs.map(x => `<option value="${x.id}" ${x.id === cid ? "selected" : ""}>${esc(x.title)}${x.project_name ? " · " + esc(x.project_name) : ""}</option>`).join("")}</select>
       <button id="nc" title="새 대화">＋</button><button id="dc" class="bad" title="이 대화 삭제">🗑</button></div>
     <div class="row" style="padding:6px 14px;border-bottom:1px solid var(--line)"><select id="modesel" style="width:auto" title="Claude가 알아서 판단(자동) / 대화만 / PC 작업 강제"><option value="auto">🤖 자동(Claude가 판단)</option><option value="chat">💬 대화만</option><option value="pc">💻 PC 작업</option></select>
-      <button id="wake" class="ghost" style="display:none">🎧 음성 대기: 꺼짐</button><select id="hold" title="말을 멈추고 몇 초 뒤에 처리할지" style="width:auto"><option value="1.5">1.5초</option><option value="2.5">2.5초</option><option value="4">4초</option><option value="6">6초</option></select><span id="cap" class="mut grow"></span></div>
+      <button id="wake" class="ghost" style="display:none">🎧 음성 대기: 꺼짐</button><button id="tts" class="ghost" style="display:none"></button><select id="hold" title="말을 멈추고 몇 초 뒤에 처리할지" style="width:auto"><option value="1.5">1.5초</option><option value="2.5">2.5초</option><option value="4">4초</option><option value="6">6초</option></select><span id="cap" class="mut grow"></span></div>
     <div class="msgs">${c.messages.map(m => `<div class="m ${m.role} ${m.status === "error" ? "err" : ""}" data-mid="${m.id}" data-raw="${esc(m.content)}">${md(m.content) || (m.status === "streaming" ? "…" : "")}${m.status === "error" && !m.content ? '<div class="mut">⚠ 중단/오류</div>' : ""}</div>`).join("") || `<p class="mut">그냥 말씀하세요. 어떤 프로젝트 얘기인지 제가 알아서 판단하고, 수정이 필요하면 정리해서 작업까지 진행할게요. (예: “G3D_exe에서 로그 저장 기능 추가해줘”)</p>`}</div>
-    <div class="composer"><textarea id="in" rows="1" placeholder="메시지 (Ctrl+Enter 전송)"></textarea><button id="mic" title="음성 입력" style="display:none">🎤</button><button class="pri" id="send">${streaming ? "■" : "전송"}</button></div></div></section>
+    <div class="composer"><textarea id="in" rows="1" placeholder="${FINE ? "메시지 (Enter 전송 · Shift+Enter 줄바꿈)" : "메시지"}"></textarea><button id="mic" title="음성 입력" style="display:none">🎤</button><button class="pri" id="send">${streaming ? "■" : "전송"}</button></div></div></section>
     <aside class="side" id="side"></aside></div></main>`;
   bindCfg(); renderSide(); scrollMsgs();
   $("#cv").onchange = e => location.hash = `#/c/${e.target.value}`;
@@ -218,8 +241,16 @@ async function homeView(app, cid) {
   const send = () => {
     if (streaming) return act(() => api(`/conversations/${cid}/stop`, "POST"));
     const t = $("#in").value.trim(); if (!t) return;
-    act(async () => { await api(`/conversations/${cid}/messages`, "POST", { content: t, mode: ms.value }); route(); });
+    S.draft[cid] = ""; $("#in").value = "";
+    act(async () => { await api(`/conversations/${cid}/messages`, "POST", { content: t, mode: ms.value }); route(); return true; })
+      .then(r => { if (r === undefined && !$("#in")?.value) { S.draft[cid] = t; if ($("#in")) $("#in").value = t; } });  // 실패 시 글 복구
   };
+  const inp = $("#in");
+  const grow = () => { inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight, 160) + "px"; };
+  inp.value = S.draft[cid] || ""; grow();
+  inp.oninput = () => { S.draft[cid] = inp.value; grow(); };
+  if (!streaming && S.queued) { const q = S.queued; S.queued = ""; setTimeout(() => window._jvSend?.(q), 300); }
+  if (hadFocus || (FINE && !S.wakeOn)) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (SR) { const mic = $("#mic"); mic.style.display = ""; let rec = null;
     mic.onclick = () => { if (rec) { rec.stop(); return; } rec = new SR(); rec.lang = "ko-KR"; rec.interimResults = true; rec.continuous = false;
@@ -227,15 +258,22 @@ async function homeView(app, cid) {
       rec.onresult = e => { $("#in").value = base + [...e.results].map(r => r[0].transcript).join(""); };
       rec.onerror = e => toast("음성 인식 오류: " + e.error + (e.error === "not-allowed" ? " (마이크 권한/보안 연결 필요)" : ""));
       rec.onend = () => { rec = null; mic.textContent = "🎤"; }; rec.start(); }; }
+  if (window.speechSynthesis) { const tb = $("#tts"); tb.style.display = "";
+    const paintT = () => tb.textContent = localStorage.getItem("jv_tts") === "1" ? "🔊 답변 읽기: 켜짐" : "🔈 답변 읽기: 꺼짐"; paintT();
+    tb.onclick = () => { const on = localStorage.getItem("jv_tts") !== "1"; localStorage.setItem("jv_tts", on ? "1" : "0"); if (!on) speechSynthesis.cancel(); paintT(); }; }
   const hs = $("#hold"); hs.value = localStorage.getItem("jv_hold") || "2.5"; hs.onchange = () => localStorage.setItem("jv_hold", hs.value);
-  window._jvSend = t => { if (streaming) return; $("#in").value = t; send(); };
+  window._jvSend = t => { if (streaming) { S.queued = (S.queued ? S.queued + " " : "") + t; cap("⏳ 답변이 끝나면 이어서 보낼게요: " + S.queued); return; } const keep = S.draft[cid] || ""; $("#in").value = t; send(); if (keep) { S.draft[cid] = keep; } };
   if (SR) { const wb = $("#wake"); wb.style.display = ""; const LABEL = { off: "🎧 음성 대기: 꺼짐", wake: "🎧 음성 대기: 호출어(“자비스, …”)", all: "🎧 음성 대기: 항상 듣기(호출어 없이)" };
     const paint = () => wb.textContent = LABEL[S.wakeMode];
     S.wakeMode = localStorage.getItem("jv_wakemode") || "off"; if (S.wakeMode === "always") S.wakeMode = "all"; paint();
     wb.onclick = () => { S.wakeMode = { off: "wake", wake: "all", all: "off" }[S.wakeMode]; localStorage.setItem("jv_wakemode", S.wakeMode); paint();
       S.wakeOn = S.wakeMode !== "off"; S.wakeOn ? startWake(SR) : stopWake(); };
     if (S.wakeMode !== "off") { S.wakeOn = true; startWake(SR); } }
-  $("#send").onclick = send; $("#in").onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); };
+  $("#send").onclick = send;
+  inp.onkeydown = e => {
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;  // 한글 조합 중 Enter 는 무시(글자 잘림 방지)
+    if (e.ctrlKey || e.metaKey || (FINE && !e.shiftKey)) { e.preventDefault(); send(); }
+  };
 }
 async function browse(path) {
   const d = await act(() => api("/browse?path=" + encodeURIComponent(path || "")));

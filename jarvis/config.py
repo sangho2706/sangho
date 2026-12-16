@@ -5,6 +5,17 @@ from pathlib import Path
 
 HOME = Path(os.environ.get("JARVIS_HOME", Path.home() / ".jarvis"))
 HOME.mkdir(parents=True, exist_ok=True)
+SANDBOX = HOME / "sandbox"  # 대화 전용 호출의 작업 폴더(사용자 폴더/Temp 를 건드리지 않음)
+SANDBOX.mkdir(parents=True, exist_ok=True)
+# Jarvis 내부 호출이 사용자의 Claude Code 대화 기록(~/.claude/projects)에 쌓이지 않게 한다
+NO_PERSIST = {"no-session-persistence": None}
+
+
+def os_info() -> str:
+    import platform
+    if os.name == "nt":
+        return f"Windows {platform.release()} (명령은 PowerShell/cmd 기준, 경로 구분자 \\, bash 전용 문법 금지)"
+    return f"{platform.system()} {platform.release()} (bash)"
 
 CHAT_MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"]
 IMPL_MODELS = ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"]

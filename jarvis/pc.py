@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 from typing import AsyncIterator, Awaitable, Callable
 
-from .config import find_claude
+from .config import NO_PERSIST, find_claude, os_info
 
 PC_SYSTEM = """당신은 사용자의 Windows PC에서 직접 작업하는 Jarvis 비서입니다.
 - 사용자가 '설정해줘/열어줘/설치해줘/정리해줘'처럼 요청하면 방법을 안내하지 말고 **직접 수행**하세요(PowerShell/명령/파일 도구 사용). 사용자에게 시키지 마세요.
@@ -110,8 +110,8 @@ class PCAgent:
 
         opts = ClaudeAgentOptions(
             model=model, cwd=str(cwd), max_turns=40, permission_mode="default", can_use_tool=can_use_tool,
-            include_partial_messages=True, cli_path=find_claude(),
-            system_prompt={"type": "preset", "preset": "claude_code", "append": PC_SYSTEM.format(cwd=cwd)})
+            include_partial_messages=True, cli_path=find_claude(), extra_args=dict(NO_PERSIST),
+            system_prompt={"type": "preset", "preset": "claude_code", "append": PC_SYSTEM.format(cwd=cwd) + f"\n이 PC의 OS: {os_info()}."})
         got, final = False, ""
         async with ClaudeSDKClient(options=opts) as client:
             await client.query(prompt)

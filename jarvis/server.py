@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from .agent import SDKAgent
 from .bus import Bus
 from .chat import ChatError, default_chat, to_api_messages, transcript
 from .pc import PCAgent
-from .config import CHAT_MODELS, EFFORTS, HOME, IMPL_MODELS, get_token
+from .config import CHAT_MODELS, EFFORTS, HOME, IMPL_MODELS, get_token, os_info
 from .db import DB
 from .tasks import Orchestrator
 
@@ -34,6 +35,7 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
     orch = Orchestrator(db, bus, agent or SDKAgent())
     pc = pc or PCAgent()
     approvals: dict[str, dict] = {}
+    trusted: dict[int, float] = {}  # conv_id -> 묻지 않고 허용할 만료 시각
     tok = token or get_token()
     streaming: dict[int, asyncio.Task] = {}
     for m in db.q("SELECT id FROM messages WHERE status='streaming'"):
@@ -86,11 +88,27 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
         path: str | None = None
         create: bool = False
 
+    ready_cache: dict[str, float] = {}  # path -> 확인 시각 (준비됨만 캐시; 프로젝트가 많아도 목록이 빨리 뜨게)
+
+    async def git_ready(path) -> bool:
+        if not Path(path).is_dir():
+            return False
+        if time.time() - ready_cache.get(path, 0) < 60:
+            return True
+        try:
+            ok = await asyncio.wait_for(gitops.ready(path), 10)
+        except Exception:  # noqa: BLE001 - 느린/깨진 저장소 하나가 전체 목록을 막지 않게
+            ok = False
+        if ok:
+            ready_cache[path] = time.time()
+        return ok
+
     @app.get("/api/projects", dependencies=[api])
     async def projects():
         rows = db.q("SELECT * FROM projects ORDER BY id DESC")
-        for p in rows:
-            p["git_ready"] = await gitops.ready(p["path"]) if Path(p["path"]).is_dir() else False
+        flags = await asyncio.gather(*(git_ready(p["path"]) for p in rows))
+        for p, ok in zip(rows, flags):
+            p["git_ready"] = ok
             p["exists"] = Path(p["path"]).is_dir()
             p["active_tasks"] = db.one("SELECT COUNT(*) n FROM tasks WHERE project_id=? AND status NOT IN "
                                        "('merged','discarded','cancelled','failed')", (p["id"],))["n"]
@@ -149,7 +167,9 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
         busy = db.one("SELECT COUNT(*) n FROM tasks WHERE project_id=? AND status IN ('queued','planning','executing','verifying')", (pid,))["n"]
         if busy:
             raise HTTPException(400, "실행 중인 작업이 있습니다.")
+        db.x("UPDATE conversations SET project_id=NULL, locked=0, guess_reason='' WHERE project_id=?", (pid,))
         db.x("DELETE FROM projects WHERE id=?", (pid,))  # 폴더/파일은 건드리지 않고 등록만 해제
+        bus.publish({"type": "project.deleted", "project_id": pid})
         return {"ok": True}
 
     @app.get("/api/recent-folders", dependencies=[api])
@@ -198,10 +218,11 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
                     if f.stat().st_mtime > e["mtime"]:
                         e["mtime"], e["title"] = f.stat().st_mtime, title or e["title"]
             known = {p["path"]: p["id"] for p in db.q("SELECT id,path FROM projects")}
-            home = str(Path.home())
+            skip = {os.path.normcase(os.path.realpath(x)) for x in (Path.home(), tempfile.gettempdir(), HOME)}
             out = []
             for k, v in found.items():
-                if k.rstrip("\\/") == home or "worktrees" in k or ".jarvis" in k:
+                nk = os.path.normcase(os.path.realpath(k))
+                if nk in skip or "worktrees" in k or ".jarvis" in k:
                     continue
                 v["project_id"] = known.get(k)
                 out.append(v)
@@ -283,7 +304,7 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
         ps = db.q("SELECT * FROM projects ORDER BY id DESC")
         rt = {p["id"]: [t["title"] for t in db.q("SELECT title FROM tasks WHERE project_id=? ORDER BY id DESC LIMIT 4", (p["id"],))] for p in ps}
         from .chat import projects_text
-        return ("[현재 특정 프로젝트가 정해지지 않은 일반 대화입니다. 사용자의 PC에 등록된 프로젝트 목록:]\n" + projects_text(ps, rt) +
+        return (f"[PC OS: {os_info()}]\n[현재 특정 프로젝트가 정해지지 않은 일반 대화입니다. 사용자의 PC에 등록된 프로젝트 목록:]\n" + projects_text(ps, rt) +
                 "\n(대화가 어떤 프로젝트와 관련되면 그 프로젝트를 언급해 맥락을 맞추세요. 화면 오른쪽에 'Claude 추측 프로젝트'가 자동 표시됩니다.)")
 
     async def build_ctx(pid):
@@ -301,12 +322,16 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
         info = (f"[Jarvis 앱 정보] 이 대화는 사용자의 PC에서 도는 Jarvis 앱 안에서 이루어집니다. "
                 f"Claude 연결 방식: {'API 키(사용량만큼 별도 과금)' if os.environ.get('ANTHROPIC_API_KEY') else 'PC에 로그인된 Claude 구독(API 과금 없음, 구독 한도 사용)'}. "
                 f"대화 모델 {st['chat_model']}, 구현 모델 기본 {st['impl_model']}, effort {st['effort']}. "
+                f"PC OS: {os_info()} — 테스트 명령(test_command) 등은 이 OS에서 바로 실행되는 형태로 쓰세요. "
                 f"구현은 격리된 브랜치에서 이루어지고 사용자가 diff를 승인해야 반영됩니다. "
                 f"당신이 볼 수 있는 것은 이 앱에 연결된 프로젝트 폴더 정보와 이 대화뿐이며, 사용자가 Claude 앱/웹에서 나눈 다른 대화는 볼 수 없습니다. "
                 f"'이 프로그램'이 Jarvis 앱을 뜻할 때는 위 정보를 근거로 답하세요.\n\n")
         return info + await context.build(p, recent, branch)
 
     async def ask_user(cid, tool, summary) -> bool:
+        if trusted.get(cid, 0) > time.time():  # 사용자가 "잠시 묻지 않기"를 고른 대화 (위험 명령은 classify 단계에서 이미 차단)
+            bus.publish({"type": "chat.status", "conv_id": cid, "text": f"자동 허용: {summary[:80]}"})
+            return True
         aid = secrets.token_hex(6)
         fut = asyncio.get_running_loop().create_future()
         approvals[aid] = {"id": aid, "conv_id": cid, "tool": tool, "summary": summary, "fut": fut}
@@ -462,12 +487,18 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
 
     class Decision(BaseModel):
         allow: bool
+        trust_minutes: int = 0  # >0 이면 이 대화에서 그 시간 동안 다시 묻지 않음
 
     @app.post("/api/approvals/{aid}", dependencies=[api])
     async def decide(aid: str, d: Decision):
         a = approvals.get(aid)
         if not a:
             raise HTTPException(404, "이미 처리되었거나 만료됨")
+        if d.allow and d.trust_minutes > 0:
+            trusted[a["conv_id"]] = time.time() + min(d.trust_minutes, 120) * 60
+            for o in list(approvals.values()):  # 같은 대화에서 대기 중인 다른 요청도 함께 허용
+                if o["conv_id"] == a["conv_id"] and not o["fut"].done():
+                    o["fut"].set_result(True)
         if not a["fut"].done():
             a["fut"].set_result(d.allow)
         return {"ok": True}
@@ -653,5 +684,11 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
     async def index():
         return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
 
-    app.mount("/", StaticFiles(directory=WEB), name="web")
+    class NoCacheStatic(StaticFiles):  # 자동 업데이트 후 휴대폰/브라우저가 옛 화면을 계속 쓰지 않게(ETag로 재검증)
+        async def get_response(self, path, scope):
+            r = await super().get_response(path, scope)
+            r.headers["Cache-Control"] = "no-cache"
+            return r
+
+    app.mount("/", NoCacheStatic(directory=WEB), name="web")
     return app

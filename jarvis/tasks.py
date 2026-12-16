@@ -147,7 +147,7 @@ class Orchestrator:
         branch_now = await gitops.current_branch(proj["path"])
         if branch_now != t["base_branch"]:
             raise ValueError(f"프로젝트가 '{branch_now}' 브랜치에 있습니다. '{t['base_branch']}'로 돌아온 뒤 병합하세요.")
-        await gitops.merge(proj["path"], t["branch"], f"Jarvis: {t['title']} (task-{tid})")
+        await gitops.merge(proj["path"], t["branch"], f"Jarvis: {t['title']} (task-{tid})", base=t["base_commit"])
         await gitops.remove_worktree(proj["path"], Path(t["worktree"]), t["branch"])
         summ = (t["summary"] or "")[:300].replace("\n", " ")
         mem = (proj.get("memory") or "").rstrip()
@@ -212,6 +212,9 @@ class Orchestrator:
             await gitops.git(proj["path"], "worktree", "add", str(wt), t["branch"])
         else:
             await gitops.worktree_add(proj["path"], wt, t["branch"], t["base_commit"])
+        linked = gitops.link_deps(proj["path"], wt)
+        if linked:
+            self.log(t["id"], "info", "원본의 의존성 폴더를 연결해 테스트 가능: " + ", ".join(linked) + " (공유되므로 설치/삭제 금지)")
         return wt
 
     def _prefix(self, t, proj):
