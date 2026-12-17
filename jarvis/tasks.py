@@ -73,6 +73,7 @@ class Orchestrator:
             raise ValueError("이 프로젝트는 git 저장소(커밋 1개 이상)가 아닙니다. 프로젝트 화면에서 'git 초기화'를 먼저 하세요.")
         base_branch = await gitops.current_branch(path)
         base_commit = await gitops.head(path)
+        spec = localize(spec, path)
         now = self.db.now()
         tid = self.db.x(
             "INSERT INTO tasks(project_id,conv_id,title,spec,status,model,effort,require_plan,base_branch,base_commit,created,updated,auto_merge)"
@@ -219,7 +220,9 @@ class Orchestrator:
 
     def _prefix(self, t, proj):
         mem = proj.get("memory") or ""
-        return (f"[프로젝트 기억]\n{mem}\n\n" if mem else "") + "[승인된 작업 명세]\n" + spec_text(t["spec"])
+        note = (f"[작업 위치] 현재 폴더가 프로젝트 '{proj['name']}' 의 격리된 작업 사본입니다. 모든 경로는 이 폴더 기준 상대 경로로 다루세요"
+                f"(원본 {proj['path']} 은 직접 건드리지 않음).\n\n")
+        return note + (f"[프로젝트 기억]\n{mem}\n\n" if mem else "") + "[승인된 작업 명세]\n" + spec_text(t["spec"])
 
     async def _plan_phase(self, tid, proj, feedback):
         try:
@@ -290,6 +293,7 @@ class Orchestrator:
                     raise RuntimeError(res.error)
                 await gitops.commit_all(wt, f"Jarvis: {t['title']}")
                 test_cmd = (t["spec"].get("test_command") or self._project(t).get("test_command") or "").strip()
+                test_cmd = localize({"test_command": test_cmd}, proj["path"])["test_command"]  # 원본이 아닌 작업 사본에서 검증
                 if not test_cmd:
                     self._set(tid, test_result="(검증 명령 없음)")
                     break
@@ -319,6 +323,32 @@ class Orchestrator:
         except Exception as e:  # noqa: BLE001
             self._set(tid, status="failed", error=str(e)[:500])
             self.log(tid, "error", str(e)[:500])
+
+
+def localize(spec: dict, project_path: str) -> dict:
+    """명세 안의 프로젝트 절대 경로를 상대 경로로 바꾼다(작업은 원본이 아니라 작업 사본에서 하므로).
+    'cd <원본> && pytest' 같은 검증 명령이 원본에서 도는 일도 막는다."""
+    import re
+    root = str(project_path).rstrip("\\/")
+    variants = sorted({root, root.replace("\\", "/"), root.replace("/", "\\")}, key=len, reverse=True)
+
+    def fix(s: str) -> str:
+        for v in variants:
+            s = re.sub(re.escape(v) + r"[\\/]+(?=[^\s\\/\"'])", "", s, flags=re.I if os.name == "nt" or ":" in v else 0)
+            s = re.sub(re.escape(v) + r"[\\/]*", ".", s, flags=re.I if os.name == "nt" or ":" in v else 0)
+        return s
+
+    out = {}
+    for k, v in spec.items():
+        if isinstance(v, str):
+            out[k] = fix(v)
+        elif isinstance(v, list):
+            out[k] = [fix(x) if isinstance(x, str) else x for x in v]
+        else:
+            out[k] = v
+    tc = out.get("test_command") or ""
+    out["test_command"] = re.sub(r"^\s*(cd|Set-Location|sl|pushd)\s+(/d\s+)?[\"']?\.[\"']?\s*(&&|;)\s*", "", tc, flags=re.I)
+    return out
 
 
 async def _branch_exists(path, branch) -> bool:

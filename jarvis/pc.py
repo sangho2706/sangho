@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import AsyncIterator, Awaitable, Callable
 
 from .config import NO_PERSIST, find_claude, os_info
+from .guard import split_cmd
 
 PC_SYSTEM = """당신은 사용자의 Windows PC에서 직접 작업하는 Jarvis 비서입니다.
 - 사용자가 '설정해줘/열어줘/설치해줘/정리해줘'처럼 요청하면 방법을 안내하지 말고 **직접 수행**하세요(PowerShell/명령/파일 도구 사용). 사용자에게 시키지 마세요.
@@ -68,18 +69,25 @@ def classify(tool: str, inp: dict) -> str:
             return "deny"
         # 출력 버리기(2>/dev/null, 2>$null, >nul, |out-null)는 쓰기가 아니다
         cmd = re.sub(r"\s*\d?>{1,2}\s*(/dev/null|\$null|nul)\b|\s*\|\s*out-null\b", " ", cmd, flags=re.I)
-        low = cmd.lower()
-        if re.search(r"\bfind\b[^|;&]*\s-(delete|exec|execdir|ok|okdir|fprint\w*)\b|\bsort\b[^|;&]*\s-o\b|\bxargs\b", low):
+        # 따옴표 안의 글자(grep "a; rm" 같은 검색어)는 명령이 아니므로 쓰기 판별에서 뺀다. 첫 단어 허용목록 검사는 아래에서 따로 한다.
+        low = re.sub(r'"(?:\\.|[^"\\])*"|\'[^\']*\'', '""', cmd).lower()
+        if re.search(r"\bfind\b[^|;&]*\s-(delete|exec|execdir|ok|okdir|fprint\w*)\b|\bsort\b[^|;&]*\s-o\b"
+                     r"|\bxargs\b(?!(\s+-\S+)*\s+(wc|grep|egrep|rg|cat|head|tail|ls|file|stat|du|basename|dirname|md5sum|sha256sum)\b)", low):
             return "ask"
         if re.search(r"(^|[^-<>])>{1,2}(?!&)|\bout-file\b|\bset-content\b|\bremove-\w+|\binstall\b|\buninstall\b|\bdel\b|\brm\b|\bstart-process\b|\bset-(?!location\b)\w+", low):
             return "ask"
         if tool == "PowerShell" and _ps_readonly(cmd):
             return "allow"
-        for seg in SPLIT.split(cmd):
+        for seg in split_cmd(cmd, bs_escape=tool == "Bash"):
             toks = seg.strip().split()
             if not toks:
                 continue
             w = toks[0].lower().strip("&.\\\"'")
+            if w == "xargs":  # xargs 뒤의 실제 명령으로 판단 (위에서 읽기 명령만 통과시킴)
+                toks = [t for t in toks[1:] if not t.startswith("-") and not t.isdigit()]
+                if not toks:
+                    return "ask"
+                w = toks[0].lower()
             if w == "git" and len(toks) > 2 and toks[1] == "-C":  # git -C <폴더> status 같은 조회
                 toks = [toks[0]] + toks[3:]
             if w.startswith("get-") or w in ("set-location", "sl", "push-location", "pop-location") or w in ("select-object", "where-object", "sort-object", "format-table", "format-list", "measure-object", "out-string"):
@@ -96,7 +104,13 @@ def classify(tool: str, inp: dict) -> str:
 def summarize(tool: str, inp: dict) -> str:
     if tool in SHELLS:
         return str(inp.get("command", ""))[:600]
-    return f"{tool}: " + str(inp.get("file_path") or inp.get("path") or inp)[:300]
+    path = inp.get("file_path") or inp.get("notebook_path") or inp.get("path")
+    if tool == "Write" and path:
+        body = str(inp.get("content") or "")
+        return f"{tool}: {path}\n── 쓸 내용({len(body)}자) ──\n{body[:400]}" + (" …" if len(body) > 400 else "")
+    if tool in ("Edit", "MultiEdit") and path and inp.get("old_string") is not None:
+        return f"{tool}: {path}\n── 바꿀 부분 ──\n{str(inp.get('old_string'))[:200]}\n── 새 내용 ──\n{str(inp.get('new_string'))[:200]}"
+    return f"{tool}: " + str(path or inp)[:300]
 
 
 Ask = Callable[[str, str], Awaitable[bool]]

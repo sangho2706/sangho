@@ -547,7 +547,8 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
             db.update("messages", mid, content=buf, status="done")
             bus.publish({"type": "chat.done", "conv_id": cid, "msg_id": mid})
         except asyncio.CancelledError:
-            db.update("messages", mid, content=buf, status="error")
+            db.update("messages", mid, content=(buf.rstrip() + "\n\n" if buf.strip() else "") + "⏹ 여기서 중단했어요.", status="done")
+            bus.publish({"type": "chat.done", "conv_id": cid, "msg_id": mid})
             raise
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, ChatError) else f"{type(e).__name__}: {e}"

@@ -658,7 +658,8 @@ def test_protected_folders_not_registrable(env):
     ("cd proj; ls -la; cat a.py; git status 2>&1 | head -3", "allow"),
     ("Get-ChildItem C:\\Users\\raven -Recurse -Depth 3 -Filter *.bat -ErrorAction SilentlyContinue | Select-Object FullName", "allow"),
     ("git -C C:\\x status", "allow"), ("dir 2>nul", "allow"),
-    ("find . -name '*.tmp' -delete", "ask"), ("find . -exec rm {} \\;", "ask"), ("ls | xargs rm", "ask"),
+    ("find . -name '*.tmp' -delete", "ask"), ("find . -exec rm {} \\;", "ask"), ("ls | xargs rm", "ask"), ('cd proj && grep -rnE "전송|send; rm" a.js b.js | head -30; grep -n "x" t.py', "allow"),
+    ("grep 'a|b' x.txt; rm x.txt", "ask"), ("find . -name '*.py' -print0 | xargs -0 wc -l | sort -n", "allow"), ("ls | xargs -n1 sh -c 'rm x'", "ask"),
     ("echo hi > a.txt", "ask"), ("Set-ItemProperty x", "ask")])
 def test_pc_readonly_detection(cmd, exp):
     from jarvis.pc import classify
@@ -798,3 +799,56 @@ def test_image_upload_and_attach(env):
     u = d["messages"][0]["content"]
     assert u.startswith("(이미지)") and f"[첨부 이미지: {r['path']}]" in u and "zzzz" not in u
     assert d["messages"][-1]["status"] == "done"
+
+
+def test_spec_paths_localized_and_tests_run_in_worktree(env):
+    from jarvis.tasks import localize
+    c, proj = env
+    win = localize({"scope": ["C:\\Users\\raven\\app\\src\\a.py"], "test_command": 'cd "C:\\Users\\raven\\app"; npm test'}, "C:\\Users\\raven\\app")
+    assert win == {"scope": ["src\\a.py"], "test_command": "npm test"}
+    p = c.post("/api/projects", json={"name": "P", "path": str(proj)}).json()
+    # 원본 폴더로 cd 해서 검증하라는 명세여도, 실제 검증은 작업 사본(hello.txt 가 생긴 곳)에서 돌아야 통과
+    spec = {"title": "t", "goal": "g", "scope": [str(proj / "hello.txt")], "test_command": f"cd {proj} && {EXISTS_HELLO}"}
+    t = c.post("/api/tasks", json={"project_id": p["id"], "spec": spec, "require_plan": False}).json()
+    t = wait(c, t["id"], "review")
+    assert t["spec"]["scope"] == ["hello.txt"] and not t["spec"]["test_command"].startswith("cd ")
+    assert t["test_result"].startswith("통과") and not (proj / "hello.txt").exists()
+
+
+def test_split_cmd_quotes():
+    assert guard.split_cmd('grep "a|b;c" f | head; ls') == ['grep "a|b;c" f ', ' head', ' ls']
+    assert guard.split_cmd("dir C:\\; rm x", bs_escape=False) == ["dir C:\\", " rm x"]
+    assert guard.check_bash('grep -rn "foo|bar" src | head -5', "/tmp/x") is None
+    assert guard.check_bash('echo "a" ; rm -rf /', "/tmp/x") is not None
+    assert guard.check_powershell("Get-ChildItem C:\\; Remove-Item C:\\Windows -Recurse", "/tmp/x") is not None
+
+
+def test_guard_heredoc():
+    ok = "python - <<'E'\ns = open('a.py').read()\nprint(\"x; rm -rf / | y\")\nE\npython -m pytest -q"
+    assert guard.check_bash(ok, "/tmp/x") is None
+    assert guard.check_bash("cat > a.txt <<EOF\nhi\nEOF\nrm -rf /", "/tmp/x") is not None
+    assert guard.check_bash("cat > /etc/x <<EOF\nhi\nEOF", "/tmp/x") is not None
+
+
+def test_assistant_decide_tool(tmp_path):
+    from jarvis.assistant import decide_tool, label
+    asked = []
+
+    async def yes(tool, summary):
+        asked.append(summary); return True
+
+    async def no(tool, summary):
+        asked.append(summary); return False
+
+    run = lambda *a: asyncio.run(decide_tool(*a))
+    proj = str(tmp_path / "proj")
+    assert run("mcp__jarvis__start_task", {}, no, [proj]) is None and not asked
+    assert run("Read", {"file_path": "/anywhere/x"}, no, [proj]) is None and not asked            # 읽기는 자동
+    assert run("Bash", {"command": "ls -la 2>/dev/null"}, no, [proj]) is None and not asked
+    assert "보호된" in run("Write", {"file_path": proj + "/a.py", "content": "x"}, yes, [proj]) and not asked  # 프로젝트 코드는 작업으로만
+    assert run("Write", {"file_path": str(tmp_path / "memo.txt"), "content": "장보기"}, yes, [proj]) is None
+    assert "장보기" in asked[-1]                                                                   # 승인 창에 내용 미리보기
+    assert "거부" in run("Bash", {"command": "echo hi > a.txt"}, no, [proj])
+    assert "위험" in run("Bash", {"command": "format c:"}, yes, [proj])                             # 위험 명령은 승인과 무관하게 차단
+    assert run("AskUserQuestion", {}, yes, [proj]) is not None
+    assert label("Read", {"file_path": "C:/x.png"}) == "Read: C:/x.png"

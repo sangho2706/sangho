@@ -5,9 +5,10 @@ import re
 import shlex
 from pathlib import Path
 
-READ_TOOLS = {"Read", "Glob", "Grep", "LS", "TodoWrite", "WebSearch", "WebFetch"}
+READ_TOOLS = {"Read", "Glob", "Grep", "LS", "TodoWrite", "WebSearch", "WebFetch", "ToolSearch",
+              "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"}
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
-EXEC_TOOLS = READ_TOOLS | WRITE_TOOLS | {"Bash", "PowerShell", "BashOutput", "KillShell", "Task"}
+EXEC_TOOLS = READ_TOOLS | WRITE_TOOLS | {"Bash", "PowerShell", "BashOutput", "KillShell", "Task", "Agent", "TaskOutput", "TaskStop"}
 PATH_KEYS = ("file_path", "notebook_path", "path")
 
 DENY_PROGRAMS = {
@@ -41,6 +42,32 @@ PS_READ = {
 PS_SPLIT = re.compile(r"&&|\|\||;|\||\r?\n")
 
 
+def split_cmd(cmd: str, bs_escape: bool = True) -> list[str]:
+    """명령을 && || ; | 줄바꿈 기준으로 나누되, 따옴표 안의 기호는 나누지 않는다(grep "a|b" 같은 경우)."""
+    out, cur, q, i, n = [], [], "", 0, len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if q:
+            cur.append(ch)
+            if bs_escape and ch == "\\" and q == '"' and i + 1 < n:
+                cur.append(cmd[i + 1]); i += 1
+            elif ch == q:
+                q = ""
+        elif ch in "\"'":
+            q = ch; cur.append(ch)
+        elif bs_escape and ch == "\\" and i + 1 < n and cmd[i + 1] != "\n":
+            cur.append(ch); cur.append(cmd[i + 1]); i += 1
+        elif cmd.startswith(("&&", "||"), i):
+            out.append("".join(cur)); cur = []; i += 1
+        elif ch in ";|\n":
+            out.append("".join(cur)); cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    out.append("".join(cur))
+    return out
+
+
 def _norm(p: str) -> str:
     return os.path.normcase(os.path.realpath(p))
 
@@ -68,11 +95,13 @@ def _looks_like_path(tok: str) -> bool:
 
 def check_bash(cmd: str, root: str | Path, readonly: bool = False) -> str | None:
     """거부 사유 문자열 또는 None(허용)."""
+    # heredoc 본문(python - <<'E' ... E 등)은 셸 명령이 아니므로 떼어 내고 명령 줄만 검사한다
+    cmd = re.sub(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?\n\s*\2[ \t]*(?=\n|$)", r" \3", cmd, flags=re.S)
     if re.search(r"(curl|wget)[^|;&]*\|\s*(sudo\s+)?(ba|z|da)?sh\b", cmd):
         return "다운로드한 스크립트를 바로 실행하는 명령은 금지됩니다."
     if re.search(r"\b(\.\./){2,}", cmd):
         return "작업 폴더 밖으로 나가는 경로는 금지됩니다."
-    for seg in SPLIT.split(cmd):
+    for seg in split_cmd(cmd):
         seg = seg.strip()
         if not seg:
             continue
@@ -148,7 +177,7 @@ def check_powershell(cmd: str, root: str | Path, readonly: bool = False) -> str 
     if re.search(r"(\.\.[\\/]){2,}", cmd):
         return "작업 폴더 밖으로 나가는 경로는 금지됩니다."
     ro_ok = readonly and _ps_readonly(cmd)
-    for seg in PS_SPLIT.split(cmd):
+    for seg in split_cmd(cmd, bs_escape=False):  # PowerShell 에서 \\ 는 경로 구분자
         seg = seg.strip().lstrip("&").strip()
         if not seg or seg.startswith("#"):
             continue
@@ -182,7 +211,7 @@ def check_powershell(cmd: str, root: str | Path, readonly: bool = False) -> str 
 
 
 def check_tool(tool: str, inp: dict, root: str | Path, readonly: bool) -> str | None:
-    allowed = READ_TOOLS | {"Bash", "PowerShell", "ExitPlanMode", "Task"} if readonly else EXEC_TOOLS
+    allowed = READ_TOOLS | {"Bash", "PowerShell", "ExitPlanMode", "Task", "Agent"} if readonly else EXEC_TOOLS
     if tool not in allowed:
         return f"'{tool}' 도구는 이 단계에서 허용되지 않습니다."
     for k in PATH_KEYS:

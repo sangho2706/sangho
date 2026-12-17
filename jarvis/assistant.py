@@ -67,10 +67,32 @@ def label(tool: str, inp: dict) -> str:
     return (s if s.startswith(tool + ":") else f"{tool}: {s}")[:180]
 
 
+async def decide_tool(name: str, inp: dict, ask: Ask, protect: list[str]) -> str | None:
+    """None=허용, 문자열=거부 사유. 읽기는 자동, 쓰기·설치·삭제는 사용자 승인, 위험 명령은 무조건 거부."""
+    if name.startswith("mcp__jarvis__"):
+        return None
+    if name == "AskUserQuestion":
+        return "선택 창은 쓸 수 없습니다. 꼭 필요하면 답변 글로 짧게 한 가지만 물으세요."
+    if name in WRITE_TOOLS:
+        fp = str(inp.get("file_path") or inp.get("notebook_path") or "")
+        for root in protect:
+            if fp and inside(fp, root):
+                return (f"'{root}' 은(는) 보호된 폴더라 직접 수정할 수 없습니다. "
+                        "프로젝트 코드는 mcp__jarvis__start_task 로 작업을 시작하세요.")
+    c = classify(name, inp)
+    if c == "allow":
+        return None
+    if c == "deny":
+        return "위험한 작업이라 허용되지 않습니다."
+    if await ask(name, summarize(name, inp)):
+        return None
+    return "사용자가 거부했습니다. 다른 방법을 제안하거나 멈추세요."
+
+
 class Assistant:
     async def stream(self, model: str, prompt: str, cwd: Path, ask: Ask, *, context: str = "",
                      tools: list[JTool] | None = None, protect: list[str] | None = None) -> AsyncIterator[str]:
-        from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, PermissionResultAllow,
+        from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, PermissionResultAllow,
                                       PermissionResultDeny, ResultMessage, StreamEvent, TextBlock, ToolUseBlock,
                                       create_sdk_mcp_server, tool)
         from .config import HOME
@@ -88,23 +110,30 @@ class Assistant:
                 return {"content": [{"type": "text", "text": out}]}
             return run
 
+        approved: set[str] = set()  # 훅에서 이미 판단(허용)한 호출 — 같은 호출을 두 번 묻지 않게
+
+        async def decide(name, inp) -> str | None:
+            return await decide_tool(name, inp, ask, protect + [str(APP_DIR), str(HOME)])
+
+        def key(name, inp) -> str:
+            return name + "\x00" + json.dumps(inp, sort_keys=True, ensure_ascii=False, default=str)
+
+        async def pre_tool(hook_in, tool_use_id, ctx):
+            """모든 도구 호출을 실행 전에 검사한다. Claude Code 자체 설정(허용 규칙 등)과 무관하게 항상 거친다."""
+            name, inp = hook_in.get("tool_name", ""), hook_in.get("tool_input") or {}
+            why = await decide(name, inp)
+            if why:
+                return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why}}
+            approved.add(key(name, inp))
+            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
+
         async def can_use_tool(name, inp, ctx):
-            if name.startswith("mcp__jarvis__"):
+            k = key(name, inp)
+            if k in approved:
+                approved.discard(k)
                 return PermissionResultAllow()
-            if name in WRITE_TOOLS:
-                fp = str(inp.get("file_path") or inp.get("notebook_path") or "")
-                for root in protect + [str(APP_DIR), str(HOME)]:
-                    if fp and inside(fp, root):
-                        return PermissionResultDeny(
-                            message=f"'{root}' 은(는) 보호된 폴더라 직접 수정할 수 없습니다. 프로젝트 코드는 mcp__jarvis__start_task 로 작업을 시작하세요.")
-            c = classify(name, inp)
-            if c == "allow":
-                return PermissionResultAllow()
-            if c == "deny":
-                return PermissionResultDeny(message="위험한 작업이라 허용되지 않습니다.")
-            if await ask(name, summarize(name, inp)):
-                return PermissionResultAllow()
-            return PermissionResultDeny(message="사용자가 거부했습니다. 다른 방법을 제안하거나 멈추세요.")
+            why = await decide(name, inp)
+            return PermissionResultDeny(message=why) if why else PermissionResultAllow()
 
         system = SYSTEM.format(app_dir=APP_DIR, home=HOME, os=os_info(), cwd=cwd)
         if context:
@@ -112,10 +141,11 @@ class Assistant:
         opts = ClaudeAgentOptions(
             model=model, cwd=str(cwd), max_turns=60, permission_mode="default", can_use_tool=can_use_tool,
             include_partial_messages=True, cli_path=find_claude(), extra_args=dict(NO_PERSIST),
+            hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pre_tool], timeout=400)]},  # 승인 대기(최대 5분)보다 길게
             mcp_servers={"jarvis": create_sdk_mcp_server("jarvis", tools=[wrap(t) for t in tools])} if tools else {},
             disallowed_tools=["ExitPlanMode", "EnterPlanMode"], env={"ENABLE_TOOL_SEARCH": "false"},  # Jarvis 도구를 바로 쓰게
             system_prompt={"type": "preset", "preset": "claude_code", "append": system})
-        got_text, final, said = False, "", False
+        got_text, final, said, after_tool = False, "", False, False
         async with ClaudeSDKClient(options=opts) as client:
             await client.query(prompt)
             async for m in client.receive_response():
@@ -124,13 +154,16 @@ class Assistant:
                     d = ev.get("delta") or {}
                     if ev.get("type") == "content_block_delta" and d.get("type") == "text_delta":
                         got_text = said = True
-                        yield d.get("text", "")
+                        txt = d.get("text", "")
+                        if after_tool and txt.strip():  # 도구 줄 다음의 글은 한 줄 띄우고 시작
+                            txt, after_tool = "\n" + txt.lstrip("\n"), False
+                        yield txt
                 elif isinstance(m, AssistantMessage):
                     final = "".join(b.text for b in m.content if isinstance(b, TextBlock))
                     for b in m.content:
                         if isinstance(b, ToolUseBlock) and b.name not in ("TodoWrite", "ToolSearch"):
-                            yield ("\n\n" if said else "") + f"`🔧 {label(b.name, b.input)}`\n\n"
-                            said = True
+                            yield ("" if after_tool or not said else "\n\n") + f"`🔧 {label(b.name, b.input)}`\n"
+                            said = after_tool = True
                 elif isinstance(m, ResultMessage) and m.is_error:
                     raise RuntimeError(m.result or "Claude 오류")
         if not got_text and final:
