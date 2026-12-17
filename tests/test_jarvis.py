@@ -1042,3 +1042,41 @@ def test_preexisting_test_failures_are_not_the_tasks_job(tmp_path, monkeypatch, 
                 assert "원래 실패: test_old.py::test_refund" in fix and "범위 밖" in fix
             assert "검증이 실패" in note
         assert not list((tmp_path / "home" / "worktrees").rglob("task-*-base"))   # 확인용 임시 폴더는 치운다
+
+
+def test_merge_conflict_is_resolved_automatically(tmp_path, monkeypatch):
+    """두 작업이 같은 파일을 바꿔 병합이 충돌하면: 작업 사본을 최신 원본에 맞춰 정리(에이전트) → 검증 → 이어서 병합."""
+    monkeypatch.setattr("jarvis.config.HOME", tmp_path / "home")
+    monkeypatch.setattr("jarvis.tasks.HOME", tmp_path / "home")
+    proj = tmp_path / "proj"; proj.mkdir(); (proj / "a.txt").write_text("a\n")
+    run = lambda *a: subprocess.run(a, cwd=proj, check=True, capture_output=True)  # noqa: E731
+    run("git", "init", "-b", "main"); run("git", "add", "-A"); run("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "init")
+    seen = []
+
+    class Agent:
+        async def run(self, *, cwd, model, effort, prompt, mode, max_turns, on_event):
+            f = Path(cwd) / "notes.txt"
+            if "충돌 표시" in prompt:                       # 정리 지시: 양쪽 내용을 모두 살린다
+                seen.append(f.read_text())
+                f.write_text("first\nsecond\n")
+                return AgentResult(text="양쪽 변경을 모두 유지")
+            f.write_text("first\n" if "첫째" in prompt else "second\n")
+            return AgentResult(text="추가함")
+
+    app = create_app(db_path=tmp_path / "t.db", chat=FakeChat(), agent=Agent(), token="tok", assistant=FakeAssistant())
+    with TestClient(app, headers={"Authorization": "Bearer tok"}) as c:
+        p = c.post("/api/projects", json={"name": "P", "path": str(proj)}).json()
+        conv = c.post("/api/conversations").json()
+        mk = lambda title: c.post("/api/tasks", json={"project_id": p["id"], "conv_id": conv["id"], "require_plan": False,  # noqa: E731
+                                                     "spec": {"title": title, "goal": "notes.txt", "test_command": ""}}).json()["id"]
+        t1, t2 = mk("첫째"), mk("둘째")
+        wait(c, t1, "review"); wait(c, t2, "review")
+        assert c.post(f"/api/tasks/{t1}/merge").json() == {"ok": True, "syncing": False}
+        assert c.post(f"/api/tasks/{t2}/merge").json() == {"ok": True, "syncing": True}     # 충돌 → 자동 정리 시작
+        wait(c, t2, "merged")
+        assert (proj / "notes.txt").read_text() == "first\nsecond\n"                        # 두 작업의 변경이 모두 반영
+        assert "<<<<<<<" in seen[0]                                                          # 에이전트는 충돌 표시가 있는 파일을 받았다
+        assert subprocess.run(["git", "status", "--porcelain"], cwd=proj, capture_output=True, text=True).stdout.strip() == ""
+        msgs = [m["content"] for m in c.get(f"/api/conversations/{conv['id']}").json()["messages"]]
+        assert sum("둘째" in m and "구현이 끝났어요" in m for m in msgs) == 1                # 중간 단계 알림은 반복하지 않는다
+        assert any("둘째" in m and "병합" in m and "🎉" in m for m in msgs)

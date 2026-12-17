@@ -477,7 +477,10 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
                   "discard": lambda: orch.discard(tid), "retry": lambda: orch.retry(tid), "cancel": lambda: orch.cancel(tid)}.get(act_)
             if not fn:
                 raise ValueError("action 은 approve_plan/revise_plan/request_changes/merge/discard/retry/cancel 중 하나")
-            await fn()
+            r = await fn()
+            if r == "syncing":
+                return (f"작업 #{tid}: 그 사이 프로젝트에 먼저 반영된 다른 변경과 겹쳐서 바로 병합하지 못했습니다. 지금 자동으로 최신 내용에 맞춰 "
+                        "정리하고 있고, 테스트를 통과하면 병합까지 이어서 진행합니다. 끝나면 이 대화에 알림이 옵니다.")
             return f"작업 #{tid}: {act_} 처리됨"
 
         def is_me(name):
@@ -659,8 +662,11 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
             return
         if t["status"] == "merged" and t["conv_id"] in streaming:
             return  # 이 대화에서 방금 병합을 시킨 것이라 Jarvis의 답이 곧 알려 줌(같은 말을 두 번 하지 않게)
+        if t["status"] == "review" and t["id"] in orch.syncing:
+            return  # 병합 충돌을 자동 정리하는 중간 단계 — 곧 병합 결과로 알린다
         tr = t.get("test_result") or ""
-        review = (f"⚠ 작업 #{t['id']} '{t['title']}' 구현은 끝났지만 검증이 실패했어요. 내용을 확인해 주세요." if tr.startswith("실패") else
+        review = (f"⚠ 작업 #{t['id']} '{t['title']}': {t['error'][:200]}" if t.get("error") else
+                  f"⚠ 작업 #{t['id']} '{t['title']}' 구현은 끝났지만 검증이 실패했어요. 내용을 확인해 주세요." if tr.startswith("실패") else
                   f"✅ 작업 #{t['id']} '{t['title']}' 구현이 끝났어요. 다만 이 작업과 상관없이 원래부터 실패하던 테스트가 있어요. 확인하고 병합해 주세요."
                   if tr.startswith("기존 실패만") else
                   f"✅ 작업 #{t['id']} '{t['title']}' 구현이 끝났어요. 변경 내용을 확인하고 병합해 주세요.")
@@ -1060,7 +1066,7 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
     @app.post("/api/tasks/{tid}/merge", dependencies=[api])
     @guarded
     async def merge(tid: int):
-        await orch.merge(tid); return {"ok": True}
+        return {"ok": True, "syncing": await orch.merge(tid) == "syncing"}
 
     @app.post("/api/tasks/{tid}/discard", dependencies=[api])
     @guarded

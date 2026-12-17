@@ -513,7 +513,7 @@ async function taskView(app, tid) {
     btn("폐기", "bad", () => api(`/tasks/${tid}/discard`, "POST"));
   }
   if (t.status === "review") {
-    btn("✅ 원본에 병합", "pri", () => confirm("검토한 변경을 프로젝트에 병합합니다. 계속할까요?") ? api(`/tasks/${tid}/merge`, "POST") : Promise.reject(new Error("취소됨")));
+    btn("✅ 원본에 병합", "pri", () => confirm("검토한 변경을 프로젝트에 병합합니다. 계속할까요?") ? api(`/tasks/${tid}/merge`, "POST").then(r => { if (r.syncing) toast("먼저 반영된 다른 변경과 겹쳐서, 자동으로 맞춘 뒤 병합합니다"); return r; }) : Promise.reject(new Error("취소됨")));
     btn("추가 수정 요청", "", () => fb() ? api(`/tasks/${tid}/request-changes`, "POST", { text: fb() }) : Promise.reject(new Error("요청 내용을 입력하세요")));
     btn("폐기", "bad", () => api(`/tasks/${tid}/discard`, "POST"));
     api(`/tasks/${tid}/diff`).then(d => { $("#dv").innerHTML = d.files.length ? `<div class="mut">${d.files.map(esc).join(" · ")}</div><pre class="mut">${esc(d.stat)}</pre><div class="diff">${diffHtml(d.diff)}</div>` : "변경된 파일이 없습니다."; }).catch(e => $("#dv").textContent = e.message);

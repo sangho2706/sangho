@@ -1,6 +1,7 @@
 """git 작업. 모든 수정은 별도 worktree/브랜치에서만 이루어진다."""
 import asyncio
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -118,10 +119,19 @@ async def worktree_add(project, wt: Path, branch: str, base_commit: str):
 
 async def commit_all(wt, message: str) -> bool:
     await git(wt, "add", "-A")
-    if not (await git(wt, "status", "--porcelain")).strip():
+    merging = bool((await git(wt, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False)).strip())  # 합치는 중이면 변경이 없어도 마무리
+    if not merging and not (await git(wt, "status", "--porcelain")).strip():
         return False
     await git(wt, "commit", "-m", message, ident=True)
     return True
+
+
+def has_conflict_markers(path) -> bool:
+    try:
+        txt = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return bool(re.search(r"^(<{7} |>{7} |={7}$)", txt, re.M))
 
 
 async def diff_stat(wt, base) -> str:

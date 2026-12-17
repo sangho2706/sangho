@@ -27,6 +27,7 @@ class Orchestrator:
         self._last_notified: dict[int, str] = {}
         self.running: dict[int, asyncio.Task] = {}
         self.locks: dict[int, asyncio.Lock] = {}
+        self.syncing: set[int] = set()  # 병합 충돌을 자동으로 정리하는 중인 작업(중간의 '검토 대기' 알림은 생략)
         for t in self.db.q("SELECT id FROM tasks WHERE status IN ('queued','planning','executing','verifying')"):
             self.db.update("tasks", t["id"], status="failed", error="서버가 재시작되어 중단됨. '다시 시도'로 이어서 할 수 있습니다.")
 
@@ -42,6 +43,8 @@ class Orchestrator:
         self.db.update("tasks", tid, **f)
         t = self.task(tid)
         self.bus.publish({"type": "task.update", "task": self.brief(t)})
+        if t["status"] not in ("plan_review", "review", "failed", "merged"):
+            self._last_notified.pop(tid, None)  # 다시 진행 중 → 다음에 검토/완료가 되면 또 알린다
         if self.on_status and self._last_notified.get(tid) != t["status"] and t["status"] in ("plan_review", "review", "failed", "merged"):
             self._last_notified[tid] = t["status"]
             try:
@@ -140,9 +143,67 @@ class Orchestrator:
         self.db.x("DELETE FROM tasks WHERE id=?", (tid,))
         self.bus.publish({"type": "task.deleted", "task_id": tid, "project_id": t["project_id"]})
 
-    async def merge(self, tid):
+    async def merge(self, tid) -> str:
+        """병합. 그 사이 원본에 다른 변경이 먼저 반영돼 겹치면, 작업 사본을 최신 원본에 맞춰 정리한 뒤 이어서 병합한다('syncing')."""
         t = self._need(tid, "review")
-        await self._merge_inner(tid, t)
+        try:
+            await self._merge_inner(tid, t)
+            return "merged"
+        except gitops.GitError as e:
+            if "병합 충돌" not in str(e):
+                raise
+        self.log(tid, "warn", "원본에 먼저 반영된 다른 변경과 겹칩니다 — 작업 사본을 최신 원본에 맞춰 정리한 뒤 다시 병합합니다.")
+        self.syncing.add(tid)
+        self._set(tid, status="executing", error="")
+        self._start(tid, self._sync_phase(tid, self._project(t)))
+        return "syncing"
+
+    async def _sync_phase(self, tid, proj):
+        try:
+            await self._acquire(tid, proj)
+            try:
+                t = self.task(tid)
+                wt = await self._ensure_worktree(t, proj)
+                head = (await gitops.git(proj["path"], "rev-parse", t["base_branch"])).strip()
+                await gitops.git(wt, "merge", "--no-commit", "--no-ff", head, check=False, ident=True)  # 겹친 곳은 파일에 충돌 표시로 남는다
+                files = [f for f in (await gitops.git(wt, "-c", "core.quotepath=false", "diff", "--name-only", "--diff-filter=U",
+                                                      check=False)).splitlines() if f.strip()]
+                self._set(tid, base_commit=head)
+                inst = ("이 작업을 만드는 동안 원본 프로젝트에 다른 변경이 먼저 반영되었습니다. 지금 작업 사본에 원본의 최신 내용을 합쳤고, "
+                        "겹친 파일에는 충돌 표시(<<<<<<<, =======, >>>>>>>)가 남아 있습니다: " + (", ".join(files) or "(표시 없음)") + "\n"
+                        "각 파일에서 충돌 표시를 없애고 양쪽 변경이 모두 살아 있도록 정리하세요. 원본에 먼저 반영된 변경은 지우거나 바꾸지 말고, "
+                        "이 작업의 명세에 해당하는 변경도 그대로 유지합니다. 그 밖의 수정은 하지 마세요. "
+                        "git 명령으로 병합을 마무리하려 하지 마세요(파일만 정리하면 시스템이 마무리합니다).")
+                await self._exec_phase_inner(tid, proj, inst)
+                t = self.task(tid)
+                if t["status"] != "review":
+                    return
+                left = [f for f in files if gitops.has_conflict_markers(wt / f)]
+                good = (t["test_result"] or "").startswith(("통과", "(검증 명령 없음)", "기존 실패만"))
+                why = ""
+                if left or not good:
+                    why = "다른 변경과 겹친 부분을 자동으로 정리했지만 확인이 필요해 병합하지 않았어요 (" + (
+                        "충돌 표시가 남은 파일: " + ", ".join(left) if left else "정리 후 검증이 실패함") + ")"
+                else:
+                    try:
+                        await self._merge_inner(tid, t)
+                    except (gitops.GitError, ValueError) as e:
+                        why = f"정리 후에도 병합하지 못했어요: {e}"
+                if why:  # 사람이 봐야 하는 상태로 남기고 알린다
+                    self.log(tid, "warn", why)
+                    self.syncing.discard(tid)
+                    self._last_notified.pop(tid, None)
+                    self._set(tid, status="review", error=why[:500])
+            finally:
+                self._lock(proj["id"]).release()
+        except asyncio.CancelledError:
+            self._set(tid, status="cancelled", error="사용자가 취소함")
+            self.log(tid, "warn", "취소됨")
+        except Exception as e:  # noqa: BLE001
+            self._set(tid, status="failed", error=str(e)[:500])
+            self.log(tid, "error", str(e)[:500])
+        finally:
+            self.syncing.discard(tid)
 
     async def _merge_inner(self, tid, t):
         proj = self._project(t)
