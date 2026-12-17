@@ -58,6 +58,17 @@ def _ps_readonly(cmd: str) -> bool:
     return True
 
 
+def _is_test_run(toks: list[str]) -> bool:
+    t = [x.lower().strip("\"'") for x in toks]
+    if t[0] in ("pytest", "py.test"):
+        return True
+    if t[0] in ("python", "python3", "py") and t[1:3] in (["-m", "pytest"], ["-m", "unittest"]):
+        return True
+    if t[0] == "npm" and (t[1:2] == ["test"] or t[1:3] == ["run", "test"]):
+        return True
+    return t[0] in ("dotnet", "cargo", "go") and t[1:2] == ["test"]
+
+
 def classify(tool: str, inp: dict) -> str:
     """'allow'(자동 허용) | 'ask'(사용자 승인) | 'deny'(무조건 거부)"""
     if tool in READ_TOOLS:
@@ -91,6 +102,8 @@ def classify(tool: str, inp: dict) -> str:
             if w == "git" and len(toks) > 2 and toks[1] == "-C":  # git -C <폴더> status 같은 조회
                 toks = [toks[0]] + toks[3:]
             if w.startswith("get-") or w in ("set-location", "sl", "push-location", "pop-location") or w in ("select-object", "where-object", "sort-object", "format-table", "format-list", "measure-object", "out-string"):
+                continue
+            if _is_test_run(toks):  # 테스트 실행은 상태 확인용(작업 검증 단계에서도 승인 없이 돌린다)
                 continue
             if w in SAFE_WORDS:
                 subs = SAFE_SUBCMD.get(w)

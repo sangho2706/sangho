@@ -115,6 +115,12 @@ function startWake(SR) {
     handle(fixSpeech(text, lastAssistant()));   // 번호 답("일번"→"일본" 오인식)·물음표 보정
   };
   const handle = text => {
+    const ap = document.querySelector('.modal[id^="ap_"]');   // 승인 창이 떠 있으면 말로 허용/거부 (정확히 그 말일 때만)
+    if (ap) { const w = text.replace(/^(자비스|쟈비스|제이비스|jarvis)/i, "").replace(/[.!?,\s]/g, "");
+      if (/^(허용|허용해|허용해줘|허용할게|승인|승인해|승인해줘)$/.test(w)) { ap.querySelector("#al").click(); cap("✅ 허용했어요"); }
+      else if (/^(거부|거부해|거부해줘|하지마|안돼|안돼요)$/.test(w)) { ap.querySelector("#dn").click(); cap("🚫 거부했어요"); }
+      else cap("🛡 승인 대기 중 — “허용” 또는 “거부”라고 말해 주세요 (들은 말: " + text + ")");
+      return; }
     const wake = text.match(/(자비스|쟈비스|제이비스|jarvis)[\s,.!?]*(.*)$/i);
     const stripped = text.replace(/^(자비스|쟈비스|제이비스|jarvis)[\s,.!?]*/i, "").trim();
     const send = c => { if (S.lastCmd === c && Date.now() - S.lastAt < 4000) return; S.lastCmd = c; S.lastAt = Date.now(); cap("📨 전송: " + c); toast("🎤 " + c); window._jvSend?.(c, { voice: true }); };
@@ -203,6 +209,7 @@ function showApproval(ev) {
   const send = (allow, trust_minutes = 0) => { api("/approvals/" + ev.id, "POST", { allow, trust_minutes }).catch(e => toast("⚠ " + e.message)); m.remove(); };
   $("#al", m).onclick = () => send(true); $("#dn", m).onclick = () => send(false); $("#tr", m).onclick = () => send(true, 30);
   notify("Jarvis", "PC 작업 허용 확인이 필요합니다");
+  if (ttsOn() && S.wakeOn) Speaker.say("승인이 필요한 작업이 있어요. 화면을 보고 허용 또는 거부라고 말해 주세요.");
 }
 function notify(t, b) { try { if (document.hidden && Notification.permission === "granted") new Notification(t, { body: b, icon: "/icon-192.png" }); } catch (_) { } }
 const logLine = e => `<div class="${esc(e.kind)}">${esc(e.kind === "tool" ? "› " : "")}${esc(e.text)}</div>`;

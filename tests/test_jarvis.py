@@ -660,7 +660,9 @@ def test_protected_folders_not_registrable(env):
     ("git -C C:\\x status", "allow"), ("dir 2>nul", "allow"),
     ("find . -name '*.tmp' -delete", "ask"), ("find . -exec rm {} \\;", "ask"), ("ls | xargs rm", "ask"), ('cd proj && grep -rnE "전송|send; rm" a.js b.js | head -30; grep -n "x" t.py', "allow"),
     ("grep 'a|b' x.txt; rm x.txt", "ask"), ("find . -name '*.py' -print0 | xargs -0 wc -l | sort -n", "allow"), ("ls | xargs -n1 sh -c 'rm x'", "ask"),
-    ("echo hi > a.txt", "ask"), ("Set-ItemProperty x", "ask")])
+    ("echo hi > a.txt", "ask"), ("Set-ItemProperty x", "ask"),
+    ("git status --short; python -m pytest -q 2>&1 | tail -3", "allow"), ("npm test", "allow"), ("pytest -q; rm -rf build", "ask"),
+    ("python -m pytest -q > out.txt", "ask"), ("python script.py", "ask"), ("npm run build", "ask")])
 def test_pc_readonly_detection(cmd, exp):
     from jarvis.pc import classify
     assert classify("Bash", {"command": cmd}) == exp, cmd

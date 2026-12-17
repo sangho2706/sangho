@@ -63,4 +63,7 @@ assert.ok(v.isEcho("고쳤어요 테스트도", "네, 고쳤어요. 테스트도
 assert.ok(v.isEcho("네 고쳤어요 테스트도 통과했어", "네, 고쳤어요. 테스트도 통과했어요."));
 assert.ok(!v.isEcho("그럼 병합해 줘", "네, 고쳤어요. 테스트도 통과했어요."));
 assert.ok(!v.isEcho("네", ""));
+assert.ok(!v.isEcho("허용", "승인이 필요한 작업이 있어요. 화면을 보고 허용 또는 거부라고 말해 주세요."));
+assert.ok(!v.isEcho("1번", "네, 1번으로 할까요?"));
+assert.ok(v.isEcho("허용 또는 거부라고", "승인이 필요한 작업이 있어요. 화면을 보고 허용 또는 거부라고 말해 주세요."));
 console.log("voice ok");

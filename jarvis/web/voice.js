@@ -79,7 +79,7 @@ function nextSpeech(text, pos, done) {
 function isEcho(heard, spoken) {
   const n = x => (x || "").replace(/[^0-9A-Za-z가-힣]/g, "");
   const h = n(heard), s = n(spoken);
-  if (h.length < 2 || !s) return false;
+  if (h.length < 5 || !s) return false;   // "네", "1번", "허용" 같은 짧은 답은 방금 읽은 문장에 있던 말이어도 사용자의 답으로 본다
   if (s.includes(h)) return true;
   if (h.length < 6) return false;
   let hit = 0; for (let i = 0; i < h.length - 1; i++) if (s.includes(h.slice(i, i + 2))) hit++;

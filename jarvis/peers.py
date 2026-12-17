@@ -85,7 +85,7 @@ class Peers:
                 r = await c.request(method, "/api" + path, json=body, params=params)
         except (httpx.HTTPError, OSError) as e:
             self._online[peer.get("id", 0)] = (time.time(), False)
-            raise ConnectionError(f"{peer.get('name') or peer['url']} PC에 연결할 수 없습니다 (꺼져 있거나 Jarvis가 실행 중이 아님): {type(e).__name__}") from e
+            raise ConnectionError(f"{peer.get('name') or peer['url']} PC에 연결할 수 없습니다 (꺼져 있거나, Jarvis가 실행 중이 아니거나, 같은 네트워크가 아님)") from e
         if r.status_code == 401:
             raise PermissionError(f"{peer.get('name') or peer['url']} PC의 접속 토큰이 맞지 않습니다")
         if r.status_code >= 400:
