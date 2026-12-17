@@ -18,9 +18,11 @@ READ_TOOLS = {"Read", "Glob", "Grep", "LS", "TodoWrite", "WebSearch", "WebFetch"
 SHELLS = {"Bash", "PowerShell"}
 SAFE_WORDS = {"ls", "dir", "cat", "type", "echo", "where", "which", "pwd", "whoami", "hostname", "systeminfo", "ipconfig",
               "tasklist", "date", "time", "ver", "set", "path", "findstr", "find", "head", "tail", "wc", "tree", "ping",
-              "nslookup", "netstat", "python", "python3", "pip", "node", "npm", "git", "claude", "winget", "reg", "wmic"}
+              "nslookup", "netstat", "python", "python3", "pip", "node", "npm", "git", "claude", "winget", "reg", "wmic",
+              "cd", "chdir", "grep", "rg", "sort", "uniq", "du", "df", "stat", "file", "basename", "dirname", "realpath",
+              "readlink", "select-string", "sls", "test-path", "resolve-path", "split-path", "join-path", "where.exe", "gci", "gc"}
 SAFE_SUBCMD = {"pip": {"list", "show", "--version", "freeze"}, "npm": {"list", "ls", "--version", "-v"},
-               "git": {"status", "log", "diff", "show", "--version", "branch"}, "winget": {"list", "search", "show", "--version"},
+               "git": {"status", "log", "diff", "show", "--version", "branch", "ls-files", "rev-parse", "remote", "blame", "grep", "shortlog"}, "winget": {"list", "search", "show", "--version"},
                "reg": {"query"}, "python": {"--version", "-V"}, "python3": {"--version", "-V"}, "node": {"--version", "-v"},
                "claude": {"--version", "-v"}, "wmic": {"/?"}}
 DENY = [
@@ -64,7 +66,12 @@ def classify(tool: str, inp: dict) -> str:
         low = cmd.lower()
         if any(re.search(p, low) for p in DENY):
             return "deny"
-        if re.search(r"(^|[^-<>])>{1,2}(?!&)|\bout-file\b|\bset-content\b|\bremove-\w+|\binstall\b|\buninstall\b|\bdel\b|\brm\b|\bstart-process\b|\bset-\w+", low):
+        # 출력 버리기(2>/dev/null, 2>$null, >nul, |out-null)는 쓰기가 아니다
+        cmd = re.sub(r"\s*\d?>{1,2}\s*(/dev/null|\$null|nul)\b|\s*\|\s*out-null\b", " ", cmd, flags=re.I)
+        low = cmd.lower()
+        if re.search(r"\bfind\b[^|;&]*\s-(delete|exec|execdir|ok|okdir|fprint\w*)\b|\bsort\b[^|;&]*\s-o\b|\bxargs\b", low):
+            return "ask"
+        if re.search(r"(^|[^-<>])>{1,2}(?!&)|\bout-file\b|\bset-content\b|\bremove-\w+|\binstall\b|\buninstall\b|\bdel\b|\brm\b|\bstart-process\b|\bset-(?!location\b)\w+", low):
             return "ask"
         if tool == "PowerShell" and _ps_readonly(cmd):
             return "allow"
@@ -73,7 +80,9 @@ def classify(tool: str, inp: dict) -> str:
             if not toks:
                 continue
             w = toks[0].lower().strip("&.\\\"'")
-            if w.startswith("get-") or w in ("select-object", "where-object", "sort-object", "format-table", "format-list", "measure-object", "out-string"):
+            if w == "git" and len(toks) > 2 and toks[1] == "-C":  # git -C <폴더> status 같은 조회
+                toks = [toks[0]] + toks[3:]
+            if w.startswith("get-") or w in ("set-location", "sl", "push-location", "pop-location") or w in ("select-object", "where-object", "sort-object", "format-table", "format-list", "measure-object", "out-string"):
                 continue
             if w in SAFE_WORDS:
                 subs = SAFE_SUBCMD.get(w)

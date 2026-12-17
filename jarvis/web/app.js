@@ -228,7 +228,7 @@ async function homeView(app, cid) {
   app.innerHTML = head("Jarvis") + `<main style="padding:0;overflow:hidden"><div class="split"><section class="chatcol"><div class="chat">
     <div class="row" style="padding:8px 14px;border-bottom:1px solid var(--line)"><select id="cv" class="grow">${convs.map(x => `<option value="${x.id}" ${x.id === cid ? "selected" : ""}>${esc(x.title)}${x.project_name ? " · " + esc(x.project_name) : ""}</option>`).join("")}</select>
       <button id="nc" title="새 대화">＋</button><button id="dc" class="bad" title="이 대화 삭제">🗑</button></div>
-    <div class="row" style="padding:6px 14px;border-bottom:1px solid var(--line)"><select id="modesel" style="width:auto" title="Claude가 알아서 판단(자동) / 대화만 / PC 작업 강제"><option value="auto">🤖 자동(Claude가 판단)</option><option value="chat">💬 대화만</option><option value="pc">💻 PC 작업</option></select>
+    <div class="row" style="padding:6px 14px;border-bottom:1px solid var(--line)"><select id="modesel" style="width:auto" title="자비스: Claude Code처럼 직접 찾아보고 실행 / 대화만: 도구 없이 빠른 대화(사용량 적음)"><option value="auto">🤖 자비스(알아서 처리)</option><option value="chat">💬 대화만(가볍게)</option></select>
       <button id="wake" class="ghost" style="display:none">🎧 음성 대기: 꺼짐</button><button id="tts" class="ghost" style="display:none"></button><select id="hold" title="말을 멈추고 몇 초 뒤에 처리할지" style="width:auto"><option value="1.5">1.5초</option><option value="2.5">2.5초</option><option value="4">4초</option><option value="6">6초</option></select><span id="cap" class="mut grow"></span></div>
     <div class="msgs">${c.messages.map(m => `<div class="m ${m.role} ${m.status === "error" ? "err" : ""}" data-mid="${m.id}" data-raw="${esc(m.content)}">${md(m.content) || (m.status === "streaming" ? "…" : "")}${m.status === "error" && !m.content ? '<div class="mut">⚠ 중단/오류</div>' : ""}</div>`).join("") || `<p class="mut">그냥 말씀하세요. 어떤 프로젝트 얘기인지 제가 알아서 판단하고, 수정이 필요하면 정리해서 작업까지 진행할게요. (예: “G3D_exe에서 로그 저장 기능 추가해줘”)</p>`}</div>
     <div class="composer"><textarea id="in" rows="1" placeholder="${FINE ? "메시지 (Enter 전송 · Shift+Enter 줄바꿈)" : "메시지"}"></textarea><button id="mic" title="음성 입력" style="display:none">🎤</button><button class="pri" id="send">${streaming ? "■" : "전송"}</button></div></div></section>
@@ -237,7 +237,7 @@ async function homeView(app, cid) {
   $("#cv").onchange = e => location.hash = `#/c/${e.target.value}`;
   $("#nc").onclick = () => act(async () => { const n = await api("/conversations", "POST"); location.hash = `#/c/${n.id}`; });
   $("#dc").onclick = () => confirm("이 대화를 삭제할까요? (프로젝트와 작업은 그대로)") && act(async () => { await api("/conversations/" + cid, "DELETE"); location.hash = "#/"; });
-  const ms = $("#modesel"); ms.value = localStorage.getItem("jv_mode") || "auto"; ms.onchange = () => localStorage.setItem("jv_mode", ms.value);
+  const ms = $("#modesel"); ms.value = localStorage.getItem("jv_mode") === "chat" ? "chat" : "auto"; ms.onchange = () => localStorage.setItem("jv_mode", ms.value);
   const send = () => {
     if (streaming) return act(() => api(`/conversations/${cid}/stop`, "POST"));
     const t = $("#in").value.trim(); if (!t) return;

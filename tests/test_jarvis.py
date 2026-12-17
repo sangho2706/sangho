@@ -36,6 +36,30 @@ class FakeChat:
         return {"project_id": None, "reason": "특정 프로젝트와 무관", "intent": intent, "ready": ready}
 
 
+class FakeAssistant:
+    """도구를 쓰는 Jarvis 본체 흉내: 실제 Jarvis 도구(handler)를 호출한다."""
+    async def stream(self, model, prompt, cwd, ask, *, context="", tools=None, protect=None):
+        import json as _j
+        tl = {t.name: t.handler for t in tools or []}
+        last = prompt.split("[사용자의 새 메시지]\n")[-1]
+        if "볼륨" in last:
+            ok = await ask("PowerShell", "Set-Volume 50")
+            yield "완료" if ok else "거부됨"
+            return
+        if last.startswith("등록 "):
+            yield await tl["register_project"]({"path": last[3:].strip()})
+            return
+        if ("추가" in last or "고쳐" in last) and "구체" in last:
+            ps = _j.loads(await tl["list_projects"]({}))["projects"]
+            p = next((p for p in ps if p["name"] in last), None)
+            if p:
+                yield await tl["start_task"]({"project_id": p["id"], "title": "파일 추가", "goal": "hello.txt 추가",
+                                              "scope": ["hello.txt"], "test_command": "test -f hello.txt"})
+                return
+        for w in ["안녕", "하세요 ", "(" + model + ")"]:
+            yield w
+
+
 class FakeAgent:
     async def run(self, *, cwd, model, effort, prompt, mode, max_turns, on_event):
         assert str(cwd) != "" and Path(cwd).exists()
@@ -58,7 +82,7 @@ def env(tmp_path, monkeypatch):
     run("git", "init", "-b", "main")
     run("git", "add", "-A")
     run("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "init")
-    app = create_app(db_path=tmp_path / "t.db", chat=FakeChat(), agent=FakeAgent(), token="tok")
+    app = create_app(db_path=tmp_path / "t.db", chat=FakeChat(), agent=FakeAgent(), token="tok", assistant=FakeAssistant())
     with TestClient(app, headers={"Authorization": "Bearer tok"}) as c:  # 하나의 이벤트 루프 유지
         yield c, proj
 
@@ -73,7 +97,7 @@ def wait(c, tid, status, n=100):
 
 
 def test_auth():
-    app = create_app(db_path=":memory:", chat=FakeChat(), agent=FakeAgent(), token="tok")
+    app = create_app(db_path=":memory:", chat=FakeChat(), agent=FakeAgent(), token="tok", assistant=FakeAssistant())
     c = TestClient(app)
     assert c.get("/api/state").status_code == 401
     assert c.get("/api/state", headers={"Authorization": "Bearer tok"}).status_code == 200
@@ -333,7 +357,7 @@ def test_pc_mode_approval_flow(tmp_path, monkeypatch):
     assert classify("Write", {"file_path": "x"}) == "ask" and classify("Read", {}) == "allow"
 
     class FakePC:
-        async def stream(self, model, prompt, cwd, ask):
+        async def stream(self, model, prompt, cwd, ask, **kw):
             yield "확인합니다. "
             ok = await ask("PowerShell", "Set-Volume 50")
             yield "완료" if ok else "거부됨"
@@ -399,7 +423,7 @@ def test_cancel_task_waiting_for_lock(tmp_path, monkeypatch):
     proj = tmp_path / "pj"; proj.mkdir(); (proj / "a").write_text("a")
     for a in (["init", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "i"]):
         subprocess.run(["git", *a], cwd=proj, check=True, capture_output=True)
-    app = create_app(db_path=tmp_path / "s.db", chat=FakeChat(), agent=Slow(), token="tok")
+    app = create_app(db_path=tmp_path / "s.db", chat=FakeChat(), agent=Slow(), token="tok", assistant=FakeAssistant())
     with TestClient(app, headers={"Authorization": "Bearer tok"}) as c:
         p = c.post("/api/projects", json={"name": "x", "path": str(proj)}).json()
         spec = {"title": "t", "goal": "g"}
@@ -484,21 +508,22 @@ def test_autonomous_full_auto_merge(env):
     assert (proj / "hello.txt").read_text() == "hi\n"
 
 
-def test_not_ready_asks_and_suggest_mode_does_not_start(env):
+def test_not_ready_asks_and_suggest_mode_needs_plan_approval(env):
     c, proj = env
     p = c.post("/api/projects", json={"name": "alpha", "path": str(proj)}).json()
     cid = c.post("/api/conversations").json()["id"]
-    _say(c, cid, "alpha 뭔가 고쳐줘")                                  # 모호함(ready=False) → 작업 안 만듦
+    _say(c, cid, "alpha 뭔가 고쳐줘")                                  # 모호함 → 작업 안 만듦
     assert c.get(f"/api/projects/{p['id']}/tasks").json() == []
     c.put("/api/settings", json={"autonomy": "suggest"})
-    _say(c, cid, "alpha 에 추가해줘 구체적으로")                        # 제안만 모드 → 작업 안 만듦
-    assert c.get(f"/api/projects/{p['id']}/tasks").json() == []
+    _say(c, cid, "alpha 에 추가해줘 구체적으로")                        # 제안 모드 → 계획 승인 대기
+    ts = c.get(f"/api/projects/{p['id']}/tasks").json()
+    assert len(ts) == 1 and wait(c, ts[0]["id"], "plan_review")["require_plan"] == 1
     assert c.put("/api/settings", json={"autonomy": "x"}).status_code == 400
 
 
 def test_auto_routes_pc_intent(tmp_path):
     class FakePC2:
-        async def stream(self, model, prompt, cwd, ask):
+        async def stream(self, model, prompt, cwd, ask, **kw):
             yield "PC에서 실행함"
     app = create_app(db_path=tmp_path / "q.db", chat=FakeChat(), agent=FakeAgent(), token="tok", pc=FakePC2())
     with TestClient(app, headers={"Authorization": "Bearer tok"}) as c:
@@ -549,7 +574,7 @@ def test_guard_powershell_readonly(tmp_path):
 
 def test_approval_trust_window(tmp_path):
     class FakePC:
-        async def stream(self, model, prompt, cwd, ask):
+        async def stream(self, model, prompt, cwd, ask, **kw):
             a = await ask("PowerShell", "Set-Volume 50")
             b = await ask("PowerShell", "Set-Volume 40")  # 신뢰 중이면 묻지 않아야 함
             yield f"{a},{b}"
@@ -589,3 +614,75 @@ def test_static_no_cache(env):
     c, _ = env
     r = c.get("/app.js")
     assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
+
+
+def test_agent_registers_project_with_git_approval(env, tmp_path):
+    c, _ = env
+    plain = tmp_path / "plainfolder"; plain.mkdir(); (plain / "main.py").write_text("print(1)\n")
+    cid = c.post("/api/conversations").json()["id"]
+    c.post(f"/api/conversations/{cid}/messages", json={"content": f"등록 {plain}"})
+    pend = []
+    for _ in range(50):
+        pend = c.get("/api/approvals").json()
+        if pend:
+            break
+        time.sleep(0.1)
+    assert pend and pend[0]["tool"] == "git 초기화"                    # 사용자 폴더에 git 만드는 건 승인 필요
+    c.post(f"/api/approvals/{pend[0]['id']}", json={"allow": True})
+    for _ in range(50):
+        d = c.get(f"/api/conversations/{cid}").json()
+        if d["messages"][-1]["status"] == "done":
+            break
+        time.sleep(0.1)
+    assert "등록/지정 완료" in d["messages"][-1]["content"] and d["project_name"] == "plainfolder"
+    assert (plain / ".git").exists()
+
+
+def test_protected_folders_not_registrable(env):
+    c, _ = env
+    from jarvis.updater import APP_DIR
+    r = c.post("/api/projects", json={"name": "me", "path": str(APP_DIR)})
+    assert r.status_code == 400 and "자동 업데이트" in r.json()["detail"]
+    r = c.post("/api/projects", json={"name": "home", "path": str(Path.home())})
+    assert r.status_code == 400
+
+
+@pytest.mark.parametrize("cmd,exp", [
+    ('find /root -maxdepth 4 -iname "*todo*" 2>/dev/null | head -20', "allow"),
+    ("cd proj; ls -la; cat a.py; git status 2>&1 | head -3", "allow"),
+    ("Get-ChildItem C:\\Users\\raven -Recurse -Depth 3 -Filter *.bat -ErrorAction SilentlyContinue | Select-Object FullName", "allow"),
+    ("git -C C:\\x status", "allow"), ("dir 2>nul", "allow"),
+    ("find . -name '*.tmp' -delete", "ask"), ("find . -exec rm {} \\;", "ask"), ("ls | xargs rm", "ask"),
+    ("echo hi > a.txt", "ask"), ("Set-ItemProperty x", "ask")])
+def test_pc_readonly_detection(cmd, exp):
+    from jarvis.pc import classify
+    assert classify("Bash", {"command": cmd}) == exp, cmd
+
+
+def test_claude_sessions_read(tmp_path, monkeypatch):
+    import json as _j
+    from jarvis import sessions
+    home = tmp_path / "h"
+    d = home / ".claude" / "projects" / "C--Users-raven-coin"
+    d.mkdir(parents=True)
+    proj = tmp_path / "coin"; proj.mkdir()
+    lines = [
+        {"type": "user", "cwd": str(proj), "gitBranch": "main", "message": {"role": "user", "content": "<system-reminder>x</system-reminder>코인 자동매매 exe 로 빌드해줘"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "PyInstaller 로 빌드하겠습니다."},
+                                                                          {"type": "tool_use", "name": "Bash", "input": {"command": "pyinstaller -F main.py"}}]}},
+        {"type": "user", "isMeta": True, "message": {"role": "user", "content": "meta"}},
+        {"type": "user", "cwd": str(proj), "message": {"role": "user", "content": "아이콘도 넣어줘"}},
+        {"type": "ai-title", "aiTitle": "코인 자동 프로그램 단일 exe 빌드", "sessionId": "abc"},
+        {"type": "last-prompt", "lastPrompt": "아이콘도 넣어줘"},
+    ]
+    (d / "abcdef12-0000.jsonl").write_text("\n".join(_j.dumps(x, ensure_ascii=False) for x in lines) + "\n", encoding="utf-8")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.delenv("APPDATA", raising=False); monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    ss = sessions.list_sessions()
+    assert len(ss) == 1 and ss[0]["title"] == "코인 자동 프로그램 단일 exe 빌드" and ss[0]["turns"] == 2
+    assert "coin" in sessions.overview() and "코인 자동 프로그램" in sessions.overview()
+    txt = sessions.read("abcdef12")
+    assert "코인 자동매매 exe 로 빌드해줘" in txt and "system-reminder" not in txt and "pyinstaller -F main.py" in txt
+    assert "아이콘도 넣어줘" in sessions.read("exe 빌드") and "meta" not in txt
+    with pytest.raises(ValueError):
+        sessions.read("없는작업")

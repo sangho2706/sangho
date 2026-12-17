@@ -1,0 +1,153 @@
+"""Jarvis 본체 에이전트: Claude Code 처럼 스스로 PC를 조사하고, Jarvis 도구(프로젝트 등록/작업 시작/상태 확인)로 일을 처리한다.
+읽기는 자동 허용, 쓰기·설치·삭제는 사용자 승인 창, 위험 명령은 무조건 차단(pc.classify).
+등록된 프로젝트의 코드는 여기서 직접 고치지 않고 start_task(격리 브랜치 + 검토)로만 바꾼다."""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, AsyncIterator, Awaitable, Callable
+
+from .config import NO_PERSIST, find_claude, os_info
+from .guard import WRITE_TOOLS, inside
+from .pc import Ask, classify, summarize
+
+SYSTEM = """당신은 사용자의 PC에서 돌아가는 개인 비서 'Jarvis'입니다. 사용자는 휴대폰/PC 화면이나 음성으로 말을 겁니다.
+당신은 Claude Code 와 같은 도구(파일 찾기/읽기, PowerShell, 웹 검색)와 Jarvis 전용 도구(mcp__jarvis__*)를 갖고 있고, 실제로 이 PC에서 일을 처리합니다.
+
+[일하는 방식 — 가장 중요]
+- 사용자에게 일을 시키지 마세요. 경로·파일·설정·상태는 **직접 찾아서 확인**합니다. "경로를 알려 주세요", "탐색기에서 찾아보세요" 같은 말은 금지.
+  · 프로젝트/폴더를 찾을 때: 먼저 mcp__jarvis__list_projects, mcp__jarvis__find_folders(이 PC에서 Claude Code로 작업했던 폴더+대화 제목),
+    그래도 없으면 Glob/PowerShell(Get-ChildItem -Recurse -Depth 3 ...)로 사용자 폴더(바탕화면, 문서, 다운로드, 홈)를 검색하세요.
+- 번호 매긴 선택지(1/2/3 중 고르세요)를 내밀지 마세요. 합리적인 쪽을 스스로 정해 진행하고, 무엇을 가정했는지 한 줄로 알려 주세요.
+  정말로 사용자만 알 수 있는 것(취향, 비밀번호, 되돌릴 수 없는 선택)일 때만 짧게 한 가지를 물으세요.
+- 말로 설명하기보다 먼저 조사하고 실행한 뒤, 결과를 짧게 보고합니다. 답은 한국어로 간결하게(음성으로 읽힐 수 있음).
+
+[사용자의 다른 작업 항목 — 다 알고 있어야 함]
+- 사용자가 Claude 앱/Claude Code 에서 하던 작업(왼쪽 목록의 채팅들)을 물으면, 모른다고 하지 말고 mcp__jarvis__claude_sessions 로 찾고
+  mcp__jarvis__read_claude_session 으로 실제 내용을 읽은 뒤 답하세요. 어디까지 했는지, 남은 일, 결정된 사항을 구체적으로.
+- 클라우드(☁)에서 한 작업은 이 PC에 대화 기록이 없습니다. 그 경우 해당 폴더의 git 기록(git log)·파일로 확인할 수 있는 만큼 확인하고 그 한계를 한 줄로 알리세요.
+
+[코드 프로젝트 수정 규칙 — 사용자가 원하는 프로젝트만 정확히]
+- 어떤 프로젝트 얘기인지 확정되면 mcp__jarvis__set_project 로 지정합니다(목록에 없으면 찾아서 mcp__jarvis__register_project).
+- 등록된 프로젝트의 코드는 Write/Edit 로 직접 고치지 않습니다(차단됨). 대신 코드를 읽고 조사한 뒤
+  mcp__jarvis__start_task 로 정확한 명세(범위, 단계, 완료 조건, 건드리면 안 되는 것, 이 PC에서 돌아가는 테스트 명령)를 넘기세요.
+  작업은 격리된 브랜치에서 구현 모델이 수행하고, 검증 후 사용자가 확인합니다. 시작했으면 '작업 #N 시작'이라고만 짧게 알리세요.
+- 진행 상황은 mcp__jarvis__task_status, 사용자가 명시적으로 "병합해/승인해/버려/다시 해"라고 할 때만 mcp__jarvis__task_action 을 씁니다.
+
+[PC 작업]
+- 설정 변경, 프로그램 실행, 파일 정리 같은 PC 작업은 직접 수행합니다. 읽기는 바로 되고, 쓰기·설치·삭제는 승인 창이 뜨며
+  사용자가 거부하면 대안을 제시하거나 멈춥니다. 위험한 시스템 명령은 차단됩니다.
+
+[기타]
+- 입력은 음성 인식 결과일 수 있어 오타·끊김이 있습니다. 문맥으로 보정하세요. 명백히 당신에게 한 말이 아닌 잡담·주변 소리면
+  '(명령이 아닌 것 같아 무시했어요)' 한 줄만 답하세요.
+- Jarvis 앱 자체의 설치 폴더({app_dir})와 데이터 폴더({home})는 자동 업데이트로 관리됩니다. 수정하거나 프로젝트로 등록하지 마세요.
+  Jarvis 앱 자체를 고치고 싶다는 요청이면, 앱 개선은 업데이트로 배포되니 개발 채팅(Claude Code)에 요청 내용을 전달해 달라고 짧게 안내하세요.
+- 이 PC의 OS: {os}. 현재 작업 폴더: {cwd}"""
+
+
+@dataclass
+class JTool:
+    name: str
+    description: str
+    schema: dict
+    handler: Callable[[dict], Awaitable[str]]
+
+
+def label(tool: str, inp: dict) -> str:
+    if tool.startswith("mcp__jarvis__"):
+        n = tool.removeprefix("mcp__jarvis__")
+        arg = inp.get("path") or inp.get("title") or inp.get("task_id") or inp.get("project_id") or ""
+        return f"Jarvis·{n} {arg}".strip()
+    return f"{tool}: {summarize(tool, inp)[:160]}"
+
+
+class Assistant:
+    async def stream(self, model: str, prompt: str, cwd: Path, ask: Ask, *, context: str = "",
+                     tools: list[JTool] | None = None, protect: list[str] | None = None) -> AsyncIterator[str]:
+        from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, PermissionResultAllow,
+                                      PermissionResultDeny, ResultMessage, StreamEvent, TextBlock, ToolUseBlock,
+                                      create_sdk_mcp_server, tool)
+        from .config import HOME
+        from .updater import APP_DIR
+        tools = tools or []
+        protect = [p for p in (protect or []) if p]
+
+        def wrap(t: JTool):
+            @tool(t.name, t.description, t.schema)
+            async def run(args: dict[str, Any]):
+                try:
+                    out = await t.handler(args or {})
+                except Exception as e:  # noqa: BLE001 - 도구 오류는 Claude에게 그대로 알려 스스로 대처하게
+                    return {"content": [{"type": "text", "text": f"오류: {e}"}], "is_error": True}
+                return {"content": [{"type": "text", "text": out}]}
+            return run
+
+        async def can_use_tool(name, inp, ctx):
+            if name.startswith("mcp__jarvis__"):
+                return PermissionResultAllow()
+            if name in WRITE_TOOLS:
+                fp = str(inp.get("file_path") or inp.get("notebook_path") or "")
+                for root in protect + [str(APP_DIR), str(HOME)]:
+                    if fp and inside(fp, root):
+                        return PermissionResultDeny(
+                            message=f"'{root}' 은(는) 보호된 폴더라 직접 수정할 수 없습니다. 프로젝트 코드는 mcp__jarvis__start_task 로 작업을 시작하세요.")
+            c = classify(name, inp)
+            if c == "allow":
+                return PermissionResultAllow()
+            if c == "deny":
+                return PermissionResultDeny(message="위험한 작업이라 허용되지 않습니다.")
+            if await ask(name, summarize(name, inp)):
+                return PermissionResultAllow()
+            return PermissionResultDeny(message="사용자가 거부했습니다. 다른 방법을 제안하거나 멈추세요.")
+
+        system = SYSTEM.format(app_dir=APP_DIR, home=HOME, os=os_info(), cwd=cwd)
+        if context:
+            system += "\n\n" + context
+        opts = ClaudeAgentOptions(
+            model=model, cwd=str(cwd), max_turns=60, permission_mode="default", can_use_tool=can_use_tool,
+            include_partial_messages=True, cli_path=find_claude(), extra_args=dict(NO_PERSIST),
+            mcp_servers={"jarvis": create_sdk_mcp_server("jarvis", tools=[wrap(t) for t in tools])} if tools else {},
+            disallowed_tools=["ExitPlanMode", "EnterPlanMode"], env={"ENABLE_TOOL_SEARCH": "false"},  # Jarvis 도구를 바로 쓰게
+            system_prompt={"type": "preset", "preset": "claude_code", "append": system})
+        got_text, final = False, ""
+        async with ClaudeSDKClient(options=opts) as client:
+            await client.query(prompt)
+            async for m in client.receive_response():
+                if isinstance(m, StreamEvent):
+                    ev = m.event or {}
+                    d = ev.get("delta") or {}
+                    if ev.get("type") == "content_block_delta" and d.get("type") == "text_delta":
+                        got_text = True
+                        yield d.get("text", "")
+                elif isinstance(m, AssistantMessage):
+                    final = "".join(b.text for b in m.content if isinstance(b, TextBlock))
+                    for b in m.content:
+                        if isinstance(b, ToolUseBlock) and b.name not in ("TodoWrite", "ToolSearch"):
+                            yield f"\n\n`🔧 {label(b.name, b.input)}`\n\n"
+                elif isinstance(m, ResultMessage) and m.is_error:
+                    raise RuntimeError(m.result or "Claude 오류")
+        if not got_text and final:
+            yield final
+
+
+def dump(x) -> str:
+    return json.dumps(x, ensure_ascii=False, indent=1, default=str)
+
+
+def is_protected_path(path: str | Path) -> str | None:
+    """프로젝트로 등록하면 안 되는 폴더면 이유를 돌려준다(Jarvis 자신/데이터 폴더/홈/드라이브 루트)."""
+    from .config import HOME
+    from .updater import APP_DIR
+    p = os.path.normcase(os.path.realpath(str(path)))
+    for root, why in ((APP_DIR, "Jarvis 앱 설치 폴더(자동 업데이트가 멈추게 됨)"), (HOME, "Jarvis 데이터 폴더")):
+        r = os.path.normcase(os.path.realpath(str(root)))
+        if p == r or p.startswith(r + os.sep):
+            return why
+    if p == os.path.normcase(os.path.realpath(str(Path.home()))):
+        return "사용자 홈 폴더 전체"
+    if Path(p).parent == Path(p):
+        return "드라이브 최상위"
+    return None

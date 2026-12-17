@@ -19,7 +19,7 @@ from . import context, gitops
 from .agent import SDKAgent
 from .bus import Bus
 from .chat import ChatError, default_chat, to_api_messages, transcript
-from .pc import PCAgent
+from .assistant import Assistant, JTool, dump, is_protected_path
 from .config import CHAT_MODELS, EFFORTS, HOME, IMPL_MODELS, get_token, os_info
 from .db import DB
 from .tasks import Orchestrator
@@ -27,13 +27,13 @@ from .tasks import Orchestrator
 WEB = Path(__file__).parent / "web"
 
 
-def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> FastAPI:
+def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assistant=None) -> FastAPI:
     app = FastAPI(title="Jarvis")
     db = DB(db_path or HOME / "jarvis.db")
     bus = Bus()
     chat = chat or default_chat()
     orch = Orchestrator(db, bus, agent or SDKAgent())
-    pc = pc or PCAgent()
+    assistant = assistant or pc or Assistant()  # 'Jarvis' 본체(도구를 쓰는 에이전트)
     approvals: dict[str, dict] = {}
     trusted: dict[int, float] = {}  # conv_id -> 묻지 않고 허용할 만료 시각
     tok = token or get_token()
@@ -114,13 +114,11 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
                                        "('merged','discarded','cancelled','failed')", (p["id"],))["n"]
         return rows
 
-    @app.post("/api/projects", dependencies=[api])
-    @guarded
-    async def add_project(b: NewProject):
-        name = b.name.strip()
+    async def register_project(name: str, path: str | None = None, create: bool = False) -> dict:
+        name = (name or "").strip() or (Path(path).name if path else "")
         if not name:
             raise ValueError("이름이 필요합니다.")
-        if b.create:
+        if create:
             if not shutil.which("git"):
                 raise ValueError("PC에 Git이 설치되어 있지 않습니다. https://git-scm.com/download/win 에서 설치한 뒤 Jarvis를 다시 실행하세요.")
             safe = "".join(c for c in name if c.isalnum() or c in "-_ .").strip() or "project"
@@ -140,13 +138,21 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
                     shutil.rmtree(path, ignore_errors=True)
                 raise
         else:
-            if not b.path or not Path(b.path).is_dir():
+            if not path or not Path(path).expanduser().is_dir():
                 raise ValueError("존재하는 폴더 경로가 필요합니다.")
-            path = Path(b.path).resolve()
+            path = Path(path).expanduser().resolve()
+        why = is_protected_path(path)
+        if why:
+            raise ValueError(f"이 폴더는 프로젝트로 등록할 수 없습니다: {why} — {path}")
         if db.one("SELECT id FROM projects WHERE path=?", (str(path),)):
             raise ValueError("이미 등록된 프로젝트입니다.")
         pid = db.x("INSERT INTO projects(name,path,created) VALUES(?,?,?)", (name, str(path), db.now()))
         return project_or_404(pid)
+
+    @app.post("/api/projects", dependencies=[api])
+    @guarded
+    async def add_project(b: NewProject):
+        return await register_project(b.name, b.path, b.create)
 
     @app.post("/api/projects/{pid}/init-git", dependencies=[api])
     @guarded
@@ -172,63 +178,34 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
         bus.publish({"type": "project.deleted", "project_id": pid})
         return {"ok": True}
 
+    def scan_recent():
+        """이 PC에서 Claude Code로 작업했던 폴더 전체(가장 최근 작업 항목 제목 포함)."""
+        from . import sessions
+        found: dict[str, dict] = {}
+        for m in sessions.list_sessions(500):
+            cwd = m["cwd"]
+            if not cwd or not Path(cwd).is_dir():
+                continue
+            e = found.setdefault(cwd, {"path": cwd, "name": Path(cwd).name or cwd, "mtime": 0, "title": "", "sessions": 0, "titles": []})
+            e["sessions"] += 1
+            if len(e["titles"]) < 8:
+                e["titles"].append(m["title"])
+            if m["mtime"] > e["mtime"]:
+                e["mtime"], e["title"] = m["mtime"], m["title"]
+        known = {p["path"]: p["id"] for p in db.q("SELECT id,path FROM projects")}
+        skip = {os.path.normcase(os.path.realpath(str(x))) for x in (Path.home(), tempfile.gettempdir(), HOME)}
+        out = []
+        for k, e in found.items():
+            if os.path.normcase(os.path.realpath(k)) in skip:
+                continue
+            e["project_id"] = known.get(k)
+            out.append(e)
+        return sorted(out, key=lambda x: -x["mtime"])[:200]
+
     @app.get("/api/recent-folders", dependencies=[api])
     async def recent_folders():
-        """이 PC에서 Claude Code로 작업했던 폴더 전체(최근 대화 제목 포함). ~/.claude/projects 기록에서 추출."""
-        def title_of(obj):
-            m = obj.get("message") or {}
-            c = m.get("content")
-            if isinstance(c, list):
-                c = " ".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
-            if isinstance(c, str):
-                c = re.sub(r"<[^>]+>", " ", c).strip()
-                return c[:60] if c and not c.startswith(("Caveat", "[Request interrupted")) else ""
-            return ""
-
-        def scan():
-            base = Path.home() / ".claude" / "projects"
-            found: dict[str, dict] = {}
-            if not base.is_dir():
-                return []
-            for d in base.iterdir():
-                files = sorted(d.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True) if d.is_dir() else []
-                for n, f in enumerate(files[:50]):
-                    cwd, title = None, ""
-                    try:
-                        with f.open(encoding="utf-8", errors="replace") as fh:
-                            for _ in range(80):
-                                line = fh.readline()
-                                if not line:
-                                    break
-                                try:
-                                    o = json.loads(line)
-                                except ValueError:
-                                    continue
-                                cwd = cwd or o.get("cwd")
-                                if not title and o.get("type") == "user":
-                                    title = title_of(o)
-                                if cwd and title:
-                                    break
-                    except OSError:
-                        continue
-                    if not cwd or not Path(cwd).is_dir():
-                        continue
-                    e = found.setdefault(cwd, {"path": cwd, "name": Path(cwd).name or cwd, "mtime": 0, "title": "", "sessions": 0})
-                    e["sessions"] += 1
-                    if f.stat().st_mtime > e["mtime"]:
-                        e["mtime"], e["title"] = f.stat().st_mtime, title or e["title"]
-            known = {p["path"]: p["id"] for p in db.q("SELECT id,path FROM projects")}
-            skip = {os.path.normcase(os.path.realpath(x)) for x in (Path.home(), tempfile.gettempdir(), HOME)}
-            out = []
-            for k, v in found.items():
-                nk = os.path.normcase(os.path.realpath(k))
-                if nk in skip or "worktrees" in k or ".jarvis" in k:
-                    continue
-                v["project_id"] = known.get(k)
-                out.append(v)
-            return sorted(out, key=lambda x: -x["mtime"])[:200]
         import socket
-        return {"host": socket.gethostname(), "folders": await asyncio.to_thread(scan)}
+        return {"host": socket.gethostname(), "folders": await asyncio.to_thread(scan_recent)}
 
     @app.get("/api/browse", dependencies=[api])
     async def browse(path: str = ""):
@@ -298,7 +275,7 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
 
     class Msg(BaseModel):
         content: str
-        mode: str = "auto"  # auto=Claude가 판단 / chat=대화만 / pc=PC 작업
+        mode: str = "auto"  # auto(=pc)=자비스 에이전트(도구 사용) / chat=도구 없는 가벼운 대화
 
     async def overview_ctx():
         ps = db.q("SELECT * FROM projects ORDER BY id DESC")
@@ -371,50 +348,176 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
             bus.publish({"type": "conv.project", "conv_id": cid, "project_id": r["project_id"], "locked": False, "reason": r["reason"]})
         return res
 
-    HINT_START = ("\n\n[지시] 사용자의 요청을 이해한 대로 2~3줄로 정리해 확인하고, 이어서 격리된 브랜치에서 작업을 시작한다고 알리세요. "
-                  "아직 수정하지 않았으니 이미 고쳤다고 말하지 마세요. 군더더기 없이 짧게.")
-    HINT_ASK = ("\n\n[지시] 사용자는 프로젝트 수정을 원하지만 정보가 부족합니다. 구현 전에 꼭 필요한 것만 1~3개 질문하세요(선택지를 제시하면 좋음).")
+    def jtools(cid) -> list[JTool]:
+        """대화 하나에 묶인 Jarvis 전용 도구들(에이전트가 스스로 프로젝트를 찾고·등록하고·작업을 시작/확인)."""
+        def conv():
+            return db.one("SELECT * FROM conversations WHERE id=?", (cid,))
 
-    async def start_auto_task(cid, pid, mid, model):
-        """대화 내용을 명세서로 정리하고 작업을 자동 시작한다. 미정 사항이 있으면 시작하지 않고 되묻는다."""
-        p = project_or_404(pid)
-        s = db.settings()
-        msgs = to_api_messages(db.q("SELECT * FROM messages WHERE conv_id=? AND id<=? ORDER BY id", (cid, mid)))
-        spec = await chat.spec(model, await build_ctx(pid), msgs)
-        oq = [q for q in (spec.get("open_questions") or []) if q]
-        row = db.one("SELECT content FROM messages WHERE id=?", (mid,))
-        if oq or not (spec.get("title") and spec.get("goal")):
-            add = "\n\n❓ 시작 전에 정해야 할 것:\n" + "\n".join(f"- {q}" for q in oq) if oq else "\n\n명세를 만들기에 정보가 부족해요. 조금 더 알려주세요."
-        else:
-            t = await orch.create(p, spec, cid, s["impl_model"], s["effort"], False, s["autonomy"] == "full")
-            add = f"\n\n🛠 작업 #{t['id']} 시작: {spec['title']}\n(격리된 브랜치에서 진행 · 모델 {s['impl_model']} / {s['effort']} · " + \
-                  ("검증 통과 시 자동 병합)" if s["autonomy"] == "full" else "끝나면 변경 내용을 확인해 주세요)")
-        db.update("messages", mid, content=row["content"] + add)
-        bus.publish({"type": "chat.delta", "conv_id": cid, "msg_id": mid, "text": add})
+        def proj(pid):
+            p = db.one("SELECT * FROM projects WHERE id=?", (int(pid),))
+            if not p:
+                raise ValueError(f"프로젝트 id={pid} 없음 — list_projects 로 확인하세요.")
+            return p
+
+        def point(pid, reason):
+            c = conv()
+            if c["locked"] and c["project_id"] != pid:
+                cur = db.one("SELECT name FROM projects WHERE id=?", (c["project_id"],)) if c["project_id"] else None
+                raise ValueError(f"사용자가 이 대화를 '{cur['name'] if cur else '없음'}'(으)로 고정해 두었습니다. 다른 프로젝트로 바꾸려면 사용자에게 확인하세요.")
+            db.update("conversations", cid, project_id=pid, guess_reason=reason)
+            bus.publish({"type": "conv.project", "conv_id": cid, "project_id": pid, "locked": bool(c["locked"]), "reason": reason})
+
+        async def list_projects(a):
+            out = []
+            for p in db.q("SELECT * FROM projects ORDER BY id DESC"):
+                ts = db.q("SELECT id,title,status FROM tasks WHERE project_id=? ORDER BY id DESC LIMIT 5", (p["id"],))
+                out.append({"id": p["id"], "name": p["name"], "path": p["path"], "folder_exists": Path(p["path"]).is_dir(),
+                            "git_ready": await git_ready(p["path"]), "memory": (p.get("memory") or "")[:400], "recent_tasks": ts})
+            c = conv()
+            return dump({"current_project_id": c["project_id"], "locked_by_user": bool(c["locked"]), "projects": out})
+
+        async def find_folders(a):
+            fs = await asyncio.to_thread(scan_recent)
+            q = str(a.get("query") or "").lower().strip()
+            hit = [f for f in fs if q in (f["path"] + " " + f["title"]).lower()] if q else fs
+            return dump({"matched": bool(q and hit), "folders": [{k: f[k] for k in ("path", "title", "sessions", "project_id")} for f in (hit or fs)[:40]]})
+
+        async def register(a):
+            path = str(a.get("path") or "").strip()
+            pth = Path(path).expanduser()
+            p = db.one("SELECT * FROM projects WHERE path=?", (str(pth.resolve()),)) if path and pth.is_dir() else None
+            p = p or await register_project(str(a.get("name") or ""), path)
+            note = ""
+            if not await gitops.ready(p["path"]):
+                ok = await ask_user(cid, "git 초기화", f"'{p['name']}' 폴더를 git 저장소로 초기화할까요?\n{p['path']}\n"
+                                    "기존 파일은 바뀌지 않고(.gitignore 만 추가), 앞으로의 수정을 검토·되돌릴 수 있게 됩니다.")
+                if ok:
+                    await gitops.init_repo(p["path"])
+                else:
+                    note = " (사용자가 git 초기화를 거부해서 아직 start_task 는 못 합니다)"
+            point(p["id"], "Claude가 대화 중 지정")
+            return f"등록/지정 완료: id={p['id']} 이름={p['name']} 경로={p['path']}{note}"
+
+        async def create(a):
+            p = await register_project(str(a.get("name") or ""), create=True)
+            point(p["id"], "새로 만든 프로젝트")
+            return f"새 프로젝트 생성: id={p['id']} 경로={p['path']} (git 준비됨)"
+
+        async def set_project(a):
+            pid = a.get("project_id")
+            if not pid:
+                point(None, "특정 프로젝트와 무관")
+                return "프로젝트 지정 해제"
+            p = proj(pid)
+            point(p["id"], str(a.get("reason") or "Claude가 대화 중 지정"))
+            return f"지정: {p['name']} ({p['path']})"
+
+        async def start_task(a):
+            p = proj(a.get("project_id") or conv()["project_id"] or 0)
+            if not await gitops.ready(p["path"]):
+                raise ValueError("git 저장소가 아니라 작업을 시작할 수 없습니다. register_project 로 다시 등록(초기화 승인)하세요.")
+            lst = lambda k: [str(x) for x in (a.get(k) or [])] if isinstance(a.get(k), list) else ([str(a[k])] if a.get(k) else [])
+            spec = {"title": str(a.get("title") or "작업")[:80], "goal": str(a.get("goal") or ""), "scope": lst("scope"),
+                    "steps": lst("steps"), "acceptance": lst("acceptance"), "out_of_scope": lst("out_of_scope"),
+                    "test_command": str(a.get("test_command") or p.get("test_command") or ""), "open_questions": []}
+            if not spec["goal"]:
+                raise ValueError("goal(목표)이 필요합니다.")
+            s = db.settings()
+            if conv()["project_id"] != p["id"]:
+                point(p["id"], "작업을 시작한 프로젝트")
+            t = await orch.create(p, spec, cid, s["impl_model"], s["effort"], s["autonomy"] == "suggest", s["autonomy"] == "full")
+            nxt = {"suggest": "계획이 나오면 사용자가 승인해야 구현합니다", "full": "검증을 통과하면 자동 병합됩니다"}.get(
+                s["autonomy"], "구현·검증이 끝나면 사용자가 변경 내용을 확인 후 병합합니다")
+            return f"작업 #{t['id']} 시작 ({p['name']}, 모델 {s['impl_model']}/{s['effort']}). {nxt}. 진행 알림은 대화에 자동으로 옵니다."
+
+        async def task_status(a):
+            if a.get("task_id"):
+                t = orch.task(int(a["task_id"]))
+                if not t:
+                    raise ValueError("그런 작업 없음")
+                ev = db.q("SELECT kind,text FROM task_events WHERE task_id=? ORDER BY id DESC LIMIT 12", (t["id"],))[::-1]
+                return dump({k: (t[k][:1500] if isinstance(t[k], str) else t[k]) for k in
+                             ("id", "project_id", "title", "status", "spec", "plan", "summary", "test_result", "error", "branch")} | {"recent_log": ev})
+            rows = db.q("SELECT t.id,t.title,t.status,p.name project FROM tasks t LEFT JOIN projects p ON p.id=t.project_id "
+                        "ORDER BY t.id DESC LIMIT 12")
+            return dump(rows)
+
+        async def task_action(a):
+            tid, act_ = int(a.get("task_id") or 0), str(a.get("action") or "")
+            fb = str(a.get("feedback") or "")
+            fn = {"approve_plan": lambda: orch.approve_plan(tid), "revise_plan": lambda: orch.revise_plan(tid, fb),
+                  "request_changes": lambda: orch.request_changes(tid, fb), "merge": lambda: orch.merge(tid),
+                  "discard": lambda: orch.discard(tid), "retry": lambda: orch.retry(tid), "cancel": lambda: orch.cancel(tid)}.get(act_)
+            if not fn:
+                raise ValueError("action 은 approve_plan/revise_plan/request_changes/merge/discard/retry/cancel 중 하나")
+            await fn()
+            return f"작업 #{tid}: {act_} 처리됨"
+
+        async def claude_sessions(a):
+            from . import sessions
+            ss = await asyncio.to_thread(sessions.list_sessions, 300)
+            q = str(a.get("query") or "").lower().strip()
+            if q:
+                ss = [m for m in ss if q in " ".join((m["title"], m["cwd"], m["first"], m["last_prompt"])).lower()] or ss
+            return dump([{"id": m["id"], "title": m["title"], "folder": m["cwd"] or "(폴더 없음)", "branch": m["branch"],
+                          "updated": time.strftime("%Y-%m-%d %H:%M", time.localtime(m["mtime"])), "user_turns": m["turns"],
+                          "first_request": m["first"][:150], "last_request": m["last_prompt"][:150]} for m in ss[:60]])
+
+        async def read_session(a):
+            from . import sessions
+            return await asyncio.to_thread(sessions.read, str(a.get("session") or ""), int(a.get("max_chars") or 15000),
+                                           str(a.get("query") or ""))
+
+        S = lambda **p: {"type": "object", "properties": p, "required": []}
+        st, it, arr = {"type": "string"}, {"type": "integer"}, {"type": "array", "items": {"type": "string"}}
+        return [
+            JTool("list_projects", "Jarvis에 등록된 프로젝트 목록(id, 이름, 경로, git 상태, 최근 작업)과 이 대화에 지정된 프로젝트.", S(), list_projects),
+            JTool("find_folders", "이 PC에서 사용자가 Claude Code로 작업했던 폴더들과 대화 제목. 사용자가 말하는 프로젝트의 위치를 찾을 때 먼저 사용. query로 이름/제목 검색.",
+                  S(query=st), find_folders),
+            JTool("claude_sessions", "이 PC의 Claude Code 작업 항목 목록(Claude 앱 왼쪽 목록에 보이는 대화들: 제목, 폴더, 마지막 시각, 첫/마지막 요청). "
+                  "사용자가 '그 작업/그 채팅/~하던 거' 를 물으면 먼저 사용. query 로 제목·폴더·요청 검색.", S(query=st), claude_sessions),
+            JTool("read_claude_session", "작업 항목 하나의 실제 대화 내용(사용자 요청과 Claude 답, 도구 사용 요약)을 읽는다. session 은 id(앞 8자 가능) 또는 제목 일부. "
+                  "길면 최근 부분 위주, query 를 주면 그 단어가 나온 대목 위주.",
+                  {"type": "object", "properties": {"session": st, "query": st, "max_chars": it}, "required": ["session"]}, read_session),
+            JTool("register_project", "PC의 기존 폴더를 프로젝트로 등록하고 이 대화의 프로젝트로 지정(이미 등록돼 있으면 지정만). git이 아니면 사용자 승인 후 초기화.",
+                  {"type": "object", "properties": {"path": st, "name": st}, "required": ["path"]}, register),
+            JTool("create_project", "작업 폴더에 새 빈 프로젝트(git 포함)를 만들고 지정.", {"type": "object", "properties": {"name": st}, "required": ["name"]}, create),
+            JTool("set_project", "이 대화가 어떤 프로젝트 얘기인지 지정(project_id 0 이면 해제). 화면 오른쪽 'Claude 추측 프로젝트'에 표시됨.",
+                  S(project_id=it, reason=st), set_project),
+            JTool("start_task", "등록된 프로젝트의 코드를 바꾸는 작업을 시작(격리된 브랜치에서 구현 모델이 계획→구현→테스트). "
+                  "코드를 먼저 읽고 정확한 명세를 넘길 것. test_command 는 이 PC(OS)에서 그대로 실행되는 명령.",
+                  {"type": "object", "properties": {"project_id": it, "title": st, "goal": st, "scope": arr, "steps": arr, "acceptance": arr,
+                                                    "out_of_scope": arr, "test_command": st}, "required": ["title", "goal"]}, start_task),
+            JTool("task_status", "작업 상태 확인. task_id 를 주면 상세(계획/요약/테스트 결과/로그), 없으면 최근 작업 목록.", S(task_id=it), task_status),
+            JTool("task_action", "사용자가 명시적으로 요청했을 때만: 작업 계획 승인/수정, 추가 수정 요청, 병합, 폐기, 재시도, 취소.",
+                  {"type": "object", "properties": {"task_id": it, "action": {"type": "string", "enum": [
+                      "approve_plan", "revise_plan", "request_changes", "merge", "discard", "retry", "cancel"]}, "feedback": st},
+                   "required": ["task_id", "action"]}, task_action),
+        ]
 
     async def run_chat(cid, mid, pid, model, mode="auto"):
         buf, last = "", time.time()
         try:
-            pick = await infer_project(cid, model)
-            pid, intent = pick["project_id"], pick["intent"]
-            auto_on = mode == "auto"
-            eff = mode if mode in ("chat", "pc") else ("pc" if intent == "pc" else "chat")
-            autonomy = db.settings()["autonomy"]
-            auto_task = auto_on and intent == "change" and pick["ready"] and pid and autonomy != "suggest"
+            pick = await infer_project(cid, model)  # 오른쪽 'Claude 추측 프로젝트' 표시 + 작업 폴더 결정(가벼운 모델)
+            pid = pick["project_id"]
             ctx = await build_ctx(pid)
-            if auto_task:
-                ctx += HINT_START
-            elif auto_on and intent == "change" and not pick["ready"]:
-                ctx += HINT_ASK
-            elif auto_on and intent == "change" and autonomy == "suggest":
-                ctx += "\n\n[지시] 요청을 정리해 주고, 작업으로 진행하려면 '명세서' 버튼을 누르라고 안내하세요."
-            rows = db.q("SELECT * FROM messages WHERE conv_id=? AND id<? ORDER BY id", (cid, mid))
-            if eff == "pc":
-                msgs = to_api_messages(rows)
-                cwd = Path(project_or_404(pid)["path"]) if pid else Path.home()
-                stream = pc.stream(model, transcript(msgs), cwd, lambda t, s: ask_user(cid, t, s))
-            else:
-                stream = chat.stream(model, ctx, to_api_messages(rows))
+            try:
+                from . import sessions
+                ov = await asyncio.to_thread(sessions.overview, 25)
+            except Exception:  # noqa: BLE001
+                ov = ""
+            if ov:
+                ctx += ("\n\n[이 PC의 Claude Code 작업 항목(Claude 앱 왼쪽 목록, 최근순). 내용은 read_claude_session 으로 읽을 수 있음. "
+                        "클라우드(☁)에서 한 작업은 이 PC에 기록이 없어 여기 안 나옴]\n" + ov)
+            msgs = to_api_messages(db.q("SELECT * FROM messages WHERE conv_id=? AND id<? ORDER BY id", (cid, mid)))
+            if mode == "chat":  # 가벼운 대화 전용(도구 없음)
+                stream = chat.stream(model, ctx, msgs)
+            else:  # 기본: Jarvis 본체 — Claude Code 처럼 직접 조사·실행
+                p = db.one("SELECT * FROM projects WHERE id=?", (pid,)) if pid else None
+                cwd = Path(p["path"]) if p and Path(p["path"]).is_dir() else Path.home()
+                recent = [dict(m, content=m["content"] if len(m["content"]) < 4000 else m["content"][:4000] + " …(생략)") for m in msgs[-30:]]
+                stream = assistant.stream(model, transcript(recent), cwd, lambda t, s: ask_user(cid, t, s), context=ctx,
+                                          tools=jtools(cid), protect=[x["path"] for x in db.q("SELECT path FROM projects")])
             async for delta in stream:
                 buf += delta
                 bus.publish({"type": "chat.delta", "conv_id": cid, "msg_id": mid, "text": delta})
@@ -422,13 +525,6 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None) -> Fast
                     db.update("messages", mid, content=buf)
                     last = time.time()
             db.update("messages", mid, content=buf, status="done")
-            if auto_task:
-                try:
-                    await start_auto_task(cid, pid, mid, model)
-                except Exception as e:  # noqa: BLE001
-                    logging.getLogger("jarvis").exception("자동 작업 시작 실패")
-                    msg = f"\n\n⚠ 작업을 자동으로 시작하지 못했습니다: {e}"
-                    db.update("messages", mid, content=buf + msg)
             bus.publish({"type": "chat.done", "conv_id": cid, "msg_id": mid})
         except asyncio.CancelledError:
             db.update("messages", mid, content=buf, status="error")
