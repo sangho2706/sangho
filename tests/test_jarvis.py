@@ -1080,3 +1080,31 @@ def test_merge_conflict_is_resolved_automatically(tmp_path, monkeypatch):
         msgs = [m["content"] for m in c.get(f"/api/conversations/{conv['id']}").json()["messages"]]
         assert sum("둘째" in m and "구현이 끝났어요" in m for m in msgs) == 1                # 중간 단계 알림은 반복하지 않는다
         assert any("둘째" in m and "병합" in m and "🎉" in m for m in msgs)
+
+
+def test_interrupted_task_resumes_after_restart(tmp_path, monkeypatch):
+    """작업 도중 Jarvis(PC)가 꺼졌다 켜지면 그 작업을 알아서 이어서 진행한다."""
+    monkeypatch.setattr("jarvis.config.HOME", tmp_path / "home")
+    monkeypatch.setattr("jarvis.tasks.HOME", tmp_path / "home")
+    proj = tmp_path / "proj"; proj.mkdir(); (proj / "a.txt").write_text("a\n")
+    run = lambda *a: subprocess.run(a, cwd=proj, check=True, capture_output=True)  # noqa: E731
+    run("git", "init", "-b", "main"); run("git", "add", "-A"); run("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "init")
+
+    class Stuck(FakeAgent):  # 구현 단계에서 끝나지 않는 에이전트(그 사이 서버가 꺼짐)
+        async def run(self, **k):
+            if k["mode"] == "exec":
+                await asyncio.sleep(3600)
+            return await super().run(**k)
+
+    mk = lambda agent: create_app(db_path=tmp_path / "t.db", chat=FakeChat(), agent=agent, token="tok", assistant=FakeAssistant())  # noqa: E731
+    with TestClient(mk(Stuck()), headers={"Authorization": "Bearer tok"}) as c:
+        p = c.post("/api/projects", json={"name": "P", "path": str(proj)}).json()
+        conv = c.post("/api/conversations").json()
+        tid = c.post("/api/tasks", json={"project_id": p["id"], "conv_id": conv["id"], "require_plan": False,
+                                         "spec": {"title": "t", "goal": "g", "test_command": ""}}).json()["id"]
+        wait(c, tid, "executing")
+    with TestClient(mk(FakeAgent()), headers={"Authorization": "Bearer tok"}) as c:   # 다시 켜짐
+        t = wait(c, tid, "review")
+        assert "hello.txt" in c.get(f"/api/tasks/{tid}/diff").json()["diff"]
+        msgs = [m["content"] for m in c.get(f"/api/conversations/{conv['id']}").json()["messages"]]
+        assert any("다시 켜져서" in m and f"#{tid}" in m for m in msgs) and any("구현이 끝났어요" in m for m in msgs)

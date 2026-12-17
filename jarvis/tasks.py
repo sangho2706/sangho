@@ -27,9 +27,12 @@ class Orchestrator:
         self._last_notified: dict[int, str] = {}
         self.running: dict[int, asyncio.Task] = {}
         self.locks: dict[int, asyncio.Lock] = {}
+        self.user_cancelled: set[int] = set()  # 사용자가 취소를 누른 작업(서버 종료로 끊긴 것과 구분)
         self.syncing: set[int] = set()  # 병합 충돌을 자동으로 정리하는 중인 작업(중간의 '검토 대기' 알림은 생략)
+        self.interrupted: list[int] = []  # 서버가 꺼지며 중단된 작업 — 켜지면 resume_interrupted 가 이어서 진행
         for t in self.db.q("SELECT id FROM tasks WHERE status IN ('queued','planning','executing','verifying')"):
             self.db.update("tasks", t["id"], status="failed", error="서버가 재시작되어 중단됨. '다시 시도'로 이어서 할 수 있습니다.")
+            self.interrupted.append(t["id"])
 
     # ---------- helpers
     def task(self, tid):
@@ -113,9 +116,33 @@ class Orchestrator:
         else:
             self._start(tid, self._plan_phase(tid, proj, ""))
 
+    async def resume_interrupted(self) -> list[dict]:
+        """서버(PC)가 꺼지면서 중단된 작업을 다시 켜졌을 때 이어서 진행한다. 같은 작업은 두 번까지만(계속 죽는 작업의 무한 반복 방지)."""
+        ids, self.interrupted, out = self.interrupted, [], []
+        for tid in ids:
+            try:
+                t = self.task(tid)
+                if not t or t["status"] != "failed" or (t.get("resumed") or 0) >= 2 or not Path(self._project(t)["path"]).is_dir():
+                    continue
+                self.db.update("tasks", tid, resumed=(t.get("resumed") or 0) + 1)
+                self.log(tid, "info", "Jarvis가 다시 켜져서 중단된 작업을 이어서 진행합니다.")
+                await self.retry(tid)
+                out.append(t)
+            except Exception as e:  # noqa: BLE001
+                self.log(tid, "warn", f"자동으로 이어서 진행하지 못함: {str(e)[:200]}")
+        return out
+
+    def _on_cancel(self, tid):
+        if tid in self.user_cancelled:
+            self.user_cancelled.discard(tid)
+            self._set(tid, status="cancelled", error="사용자가 취소함")
+            self.log(tid, "warn", "취소됨")
+        # 그 외에는 Jarvis가 꺼지면서 끊긴 것: 상태를 그대로 두어 다음에 켜질 때 이어서 진행한다
+
     async def cancel(self, tid):
         t = self.running.get(tid)
         if t:
+            self.user_cancelled.add(tid)
             t.cancel()
             return
         task = self.task(tid)
@@ -131,6 +158,7 @@ class Orchestrator:
             return
         run = self.running.get(tid)
         if run:
+            self.user_cancelled.add(tid)
             run.cancel()
             await asyncio.gather(run, return_exceptions=True)
         proj = self._project(t)
@@ -197,8 +225,7 @@ class Orchestrator:
             finally:
                 self._lock(proj["id"]).release()
         except asyncio.CancelledError:
-            self._set(tid, status="cancelled", error="사용자가 취소함")
-            self.log(tid, "warn", "취소됨")
+            self._on_cancel(tid)
         except Exception as e:  # noqa: BLE001
             self._set(tid, status="failed", error=str(e)[:500])
             self.log(tid, "error", str(e)[:500])
@@ -312,8 +339,7 @@ class Orchestrator:
             finally:
                 self._lock(proj["id"]).release()
         except asyncio.CancelledError:
-            self._set(tid, status="cancelled", error="사용자가 취소함")
-            self.log(tid, "warn", "취소됨")
+            self._on_cancel(tid)
         except Exception as e:  # noqa: BLE001
             self._set(tid, status="failed", error=str(e)[:500])
             self.log(tid, "error", str(e)[:500])
@@ -347,8 +373,7 @@ class Orchestrator:
             finally:
                 self._lock(proj["id"]).release()
         except asyncio.CancelledError:
-            self._set(tid, status="cancelled", error="사용자가 취소함")
-            self.log(tid, "warn", "취소됨")
+            self._on_cancel(tid)
 
     async def _exec_phase_inner(self, tid, proj, instruction):
         try:
@@ -414,8 +439,7 @@ class Orchestrator:
                 except Exception as e:  # noqa: BLE001
                     self.log(tid, "warn", f"자동 병합 실패, 검토 대기로 유지: {e}")
         except asyncio.CancelledError:
-            self._set(tid, status="cancelled", error="사용자가 취소함")
-            self.log(tid, "warn", "취소됨")
+            self._on_cancel(tid)
         except Exception as e:  # noqa: BLE001
             self._set(tid, status="failed", error=str(e)[:500])
             self.log(tid, "error", str(e)[:500])

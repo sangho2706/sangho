@@ -39,6 +39,9 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
     @contextlib.asynccontextmanager
     async def lifespan(_app):
         beacon = await peersmod.start_beacon(port) if port else None  # 같은 네트워크의 다른 Jarvis가 이 PC를 찾을 수 있게
+        for t in await orch.resume_interrupted():  # 꺼지기 전에 하던 작업을 이어서
+            if t.get("conv_id") and db.one("SELECT id FROM conversations WHERE id=?", (t["conv_id"],)):
+                post_note(t["conv_id"], f"⏯ Jarvis가 다시 켜져서, 중단됐던 작업 #{t['id']} '{t['title']}' 을(를) 이어서 진행합니다.")
         try:
             yield
         finally:
