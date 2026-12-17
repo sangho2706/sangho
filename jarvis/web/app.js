@@ -275,7 +275,7 @@ async function homeView(app, cid) {
     <div class="row" style="padding:8px 14px;border-bottom:1px solid var(--line)"><select id="cv" class="grow">${convs.map(x => `<option value="${x.id}" ${x.id === cid ? "selected" : ""}>${esc(x.title)}${x.project_name ? " · " + esc(x.project_name) : ""}</option>`).join("")}</select>
       <button id="nc" title="새 대화">＋</button><button id="dc" class="bad" title="이 대화 삭제">🗑</button></div>
     <div class="row" style="padding:6px 14px;border-bottom:1px solid var(--line)"><select id="modesel" style="width:auto" title="자비스: Claude Code처럼 직접 찾아보고 실행 / 대화만: 도구 없이 빠른 대화(사용량 적음)"><option value="auto">🤖 자비스(알아서 처리)</option><option value="chat">💬 대화만(가볍게)</option></select>
-      <button id="talk" class="ghost" style="display:none" title="말로 묻고 소리로 듣는 대화 모드 (항상 듣기 + 답변 읽기)"></button><button id="wake" class="ghost" style="display:none">🎧 음성 대기: 꺼짐</button><button id="tts" class="ghost" style="display:none"></button><select id="hold" title="말을 멈추고 몇 초 뒤에 처리할지" style="width:auto"><option value="1.5">1.5초</option><option value="2.5">2.5초</option><option value="4">4초</option><option value="6">6초</option></select><span id="cap" class="mut grow"></span></div>
+      <button id="talk" class="ghost" style="display:none" title="말로 묻고 소리로 듣는 대화 모드 (항상 듣기 + 답변 읽기)"></button><button id="vmore" class="ghost" title="음성 세부 설정 (듣기 방식 · 읽기 · 기다리는 시간)">⋯</button><span id="vopts" style="display:none"><button id="wake" class="ghost" style="display:none">🎧 음성 대기: 꺼짐</button><button id="tts" class="ghost" style="display:none"></button><select id="hold" title="말을 멈추고 몇 초 뒤에 처리할지" style="width:auto"><option value="1.5">1.5초</option><option value="2.5">2.5초</option><option value="4">4초</option><option value="6">6초</option></select></span><span id="cap" class="mut grow"></span></div>
     <div class="msgs">${c.messages.map(m => `<div class="m ${m.role} ${m.status === "error" ? "err" : ""}" data-mid="${m.id}" data-raw="${esc(m.content)}">${md(m.content) || (m.status === "streaming" ? "…" : "")}${m.status === "error" && !m.content ? '<div class="mut">⚠ 중단/오류</div>' : ""}</div>`).join("") || `<p class="mut">그냥 말씀하세요. 어떤 프로젝트 얘기인지 제가 알아서 판단하고, 수정이 필요하면 정리해서 작업까지 진행할게요. (예: “G3D_exe에서 로그 저장 기능 추가해줘”)</p>`}</div>
     <div id="atts" class="atts"></div><div class="composer"><button id="clip" title="이미지 첨부 (붙여넣기 Ctrl+V · 끌어놓기도 됨)">📎</button><input type="file" id="filein" accept="image/*" multiple hidden><textarea id="in" rows="1" placeholder="${FINE ? "메시지 (Enter 전송 · Shift+Enter 줄바꿈)" : "메시지"}"></textarea><button id="mic" title="음성 입력" style="display:none">🎤</button><button class="pri" id="send">${streaming ? "■" : "전송"}</button></div></div></section>
     <aside class="side" id="side"></aside></div></main>`;
@@ -326,6 +326,8 @@ async function homeView(app, cid) {
   if (window.speechSynthesis) { const tb = $("#tts"); tb.style.display = "";
     const paintT = () => tb.textContent = localStorage.getItem("jv_tts") === "1" ? "🔊 답변 읽기: 켜짐" : "🔈 답변 읽기: 꺼짐"; paintT();
     tb.onclick = () => { const on = localStorage.getItem("jv_tts") !== "1"; localStorage.setItem("jv_tts", on ? "1" : "0"); if (!on) Speaker.stop(); paintT(); S.paintTalk?.(); }; }
+  const vo = $("#vopts"), showV = () => vo.style.display = localStorage.getItem("jv_vopts") === "1" ? "contents" : "none"; showV();
+  $("#vmore").onclick = () => { localStorage.setItem("jv_vopts", localStorage.getItem("jv_vopts") === "1" ? "0" : "1"); showV(); };
   const hs = $("#hold"); hs.value = localStorage.getItem("jv_hold") || "2.5"; hs.onchange = () => localStorage.setItem("jv_hold", hs.value);
   window._jvSend = (t, o) => { if (streaming) { S.queued = (S.queued ? S.queued + " " : "") + t; cap("⏳ 답변이 끝나면 이어서 보낼게요: " + S.queued); return; } const keep = S.draft[cid] || ""; $("#in").value = t; S.viaVoice = !!o?.voice; send(); if (keep) { S.draft[cid] = keep; } };
   if (SR) { const wb = $("#wake"); wb.style.display = ""; const LABEL = { off: "🎧 음성 대기: 꺼짐", wake: "🎧 음성 대기: 호출어(“자비스, …”)", all: "🎧 음성 대기: 항상 듣기(호출어 없이)" };
@@ -374,6 +376,10 @@ function settingsModal() {
   <label>검증 실패 시 자동 수정 라운드</label><input id="s_fix" type="number" min="0" max="5" value="${s.fix_rounds}">
   <label>자율 수준 (대화만 하면 Jarvis가 어디까지 알아서 할지)</label><select id="s_auto"><option value="suggest" ${s.autonomy === "suggest" ? "selected" : ""}>제안만 — 정리해 주고 내가 [명세서]로 시작</option><option value="auto" ${s.autonomy === "auto" ? "selected" : ""}>자동 — 작업까지 알아서 시작, 반영(병합)은 내가 확인 (권장)</option><option value="full" ${s.autonomy === "full" ? "selected" : ""}>완전 자동 — 검증 통과하면 자동으로 반영까지</option></select>
   <label><input type="checkbox" id="s_plan" style="width:auto" ${s.require_plan_approval ? "checked" : ""}> 구현 전에 계획 승인 받기 (권장)</label>
+  <div class="hr"></div><label>다른 PC 연결 <span class="mut">— 다른 PC에서 하던 작업도 찾아서 이어 갑니다 (그 PC에도 Jarvis가 켜져 있어야 함)</span></label>
+  <div id="peers" class="mut">불러오는 중…</div>
+  <div class="row"><input id="pe_url" class="grow" placeholder="다른 PC 주소 (예: 192.168.0.12:8765)"><button id="pe_find" type="button" title="같은 네트워크에서 Jarvis 찾기">🔍 찾기</button></div>
+  <div class="row"><input id="pe_tok" class="grow" type="password" placeholder="그 PC의 접속 토큰"><button id="pe_add" type="button">연결</button></div>
   <div class="hr"></div><button id="upd">⬆ 업데이트 확인</button> <button id="notif">🔔 알림 허용</button> <button class="bad" id="logout">로그아웃</button>`,
     async () => {
       S.state.settings = await api("/settings", "PUT", {
@@ -391,6 +397,17 @@ function settingsModal() {
         const u = await act(() => api("/update", "POST")); if (u?.updated) { toast("업데이트 중… 잠시 후 자동으로 다시 연결됩니다"); setTimeout(() => location.reload(), 8000); }
       };
       $("#notif").onclick = () => Notification.requestPermission().then(r => toast("알림: " + r));
+      const paintPeers = async () => { const box = $("#peers"); if (!box) return; const r = await api("/peers").catch(() => null); if (!r || !$("#peers")) return;
+        box.innerHTML = `<div>이 PC: <b>${esc(r.me.host)}</b> · 주소 <code>${esc(r.me.url.replace("http://", ""))}</code> · <a href="#" id="pe_show" style="color:var(--acc)">토큰 보기</a> <span class="mut">(다른 PC에서 연결할 때 입력)</span></div>` +
+          (r.peers.map(p => `<div class="row" style="margin-top:4px"><span class="grow">🖥 <b>${esc(p.name)}</b> <span class="mut">${esc(p.url.replace("http://", ""))}</span> ${p.online ? '<span class="chip ok">켜짐</span>' : '<span class="chip">꺼져 있음</span>'}</span><button class="ghost xs bad" data-pe="${p.id}" title="연결 해제">✕</button></div>`).join("") || `<div style="margin-top:4px">아직 연결된 PC가 없습니다.</div>`);
+        $("#pe_show").onclick = e => { e.preventDefault(); prompt("이 PC의 접속 토큰 (다른 PC의 Jarvis 설정에 입력하세요)", S.token); };
+        box.querySelectorAll("[data-pe]").forEach(b => b.onclick = () => act(async () => { await api("/peers/" + b.dataset.pe, "DELETE"); paintPeers(); }, "연결 해제됨")); };
+      paintPeers();
+      $("#pe_find").onclick = async () => { toast("같은 네트워크에서 찾는 중…"); const l = await act(() => api("/peers/discover")); if (!l) return;
+        if (!l.length) return toast("찾지 못했어요. 그 PC에서 Jarvis가 켜져 있는지 확인하거나 주소를 직접 입력하세요");
+        $("#pe_url").value = l[0].url.replace("http://", ""); toast(`찾음: ${l.map(x => x.host).join(", ")} — 그 PC의 토큰을 입력하고 [연결]`); $("#pe_tok").focus(); };
+      $("#pe_add").onclick = () => act(async () => { const r = await api("/peers", "POST", { url: $("#pe_url").value, token: $("#pe_tok").value });
+        $("#pe_url").value = $("#pe_tok").value = ""; paintPeers(); toast(`🖥 ${r.name} PC 연결됨` + (r.mutual === true ? " (서로 연결)" : "")); });
     });
 }
 

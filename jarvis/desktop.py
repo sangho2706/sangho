@@ -17,7 +17,7 @@ def main():
     from . import updater
     if updater.auto():
         raise SystemExit(updater.RESTART_CODE)
-    cfg = uvicorn.Config(create_app(), host="0.0.0.0", port=PORT, log_level="warning")
+    cfg = uvicorn.Config(create_app(port=PORT), host="0.0.0.0", port=PORT, log_level="warning")
     server = uvicorn.Server(cfg)
     threading.Thread(target=server.run, daemon=True).start()
     while not server.started:

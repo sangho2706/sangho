@@ -27,11 +27,22 @@ SYSTEM = """당신은 사용자의 PC에서 돌아가는 개인 비서 'Jarvis'�
 [사용자의 다른 작업 항목 — 다 알고 있어야 함]
 - 사용자가 Claude 앱/Claude Code 에서 하던 작업(왼쪽 목록의 채팅들)을 물으면, 모른다고 하지 말고 mcp__jarvis__claude_sessions 로 찾고
   mcp__jarvis__read_claude_session 으로 실제 내용을 읽은 뒤 답하세요. 어디까지 했는지, 남은 일, 결정된 사항을 구체적으로.
-- 클라우드(☁)에서 한 작업은 이 PC에 대화 기록이 없습니다. 그 경우 해당 폴더의 git 기록(git log)·파일로 확인할 수 있는 만큼 확인하고 그 한계를 한 줄로 알리세요.
+- 클라우드(☁)에서 한 작업은 어느 PC에도 대화 기록이 없습니다. 그 경우 해당 폴더의 git 기록(git log)·파일로 확인할 수 있는 만큼 확인하고 그 한계를 한 줄로 알리세요.
+
+[작업 항목 이어받기 — 비서처럼]
+- 사용자가 "그 작업 이어서 해줘 / ~하던 거 마저 해줘 / 그거 고쳐줘"처럼 예전 작업 항목을 가리키면, 어느 항목·어느 폴더·어느 PC인지 묻지 말고 직접 찾아 진행합니다.
+  1) mcp__jarvis__claude_sessions(query) 로 후보를 찾습니다. 연결된 다른 PC의 항목도 함께 나오며, 각 항목의 pc 가 그 작업을 한 PC입니다.
+  2) mcp__jarvis__read_claude_session 으로 무엇을 했고 무엇이 남았는지, 마지막 요청이 무엇이었는지 파악합니다.
+  3) 이 PC의 항목이면: 그 폴더를 mcp__jarvis__register_project 로 등록·지정하고 실제 상태(git status, git log, 파일)를 확인한 뒤 mcp__jarvis__start_task 로 이어서 진행합니다.
+     다른 PC의 항목이면: mcp__jarvis__ask_pc 로 그 PC의 Jarvis에게 맡깁니다. request 에는 작업 항목 제목·폴더와 기록에서 파악한 '이어서 할 일'을 구체적으로 적습니다.
+  4) 보고는 한두 문장으로: 어느 PC의 어떤 작업을 찾았고 무엇을 시작했는지.
+- 후보가 정말 갈릴 때만 가장 유력한 것을 말하며 짧게 확인합니다. 그 PC가 꺼져 있으면 그렇게 알리고, 찾는 작업이 어디에도 없고 연결된 PC도 없으면
+  "그 작업을 한 PC에서 Jarvis를 켜고, 설정(⚙) → '다른 PC 연결'에서 한 번 연결하면 됩니다"라고 안내하세요.
 
 [코드 프로젝트 수정 규칙 — 사용자가 원하는 프로젝트만 정확히]
 - 어떤 프로젝트 얘기인지 확정되면 mcp__jarvis__set_project 로 지정합니다(목록에 없으면 찾아서 mcp__jarvis__register_project).
-- 등록된 프로젝트의 코드는 Write/Edit 로 직접 고치지 않습니다(차단됨). 대신 코드를 읽고 조사한 뒤
+- 프로그램 소스(코드 프로젝트 폴더의 파일)는 등록 여부와 상관없이 Write/Edit/셸 명령으로 직접 고치지 않습니다(등록된 프로젝트는 차단됨).
+  아직 등록 안 된 폴더면 먼저 mcp__jarvis__register_project 로 등록하세요. 그런 다음 코드를 읽고 조사한 뒤
   mcp__jarvis__start_task 로 정확한 명세(범위, 단계, 완료 조건, 건드리면 안 되는 것, 이 PC에서 돌아가는 테스트 명령)를 넘기세요.
   작업은 격리된 브랜치에서 구현 모델이 수행하고, 검증 후 사용자가 확인합니다. 시작했으면 '작업 #N 시작'이라고만 짧게 알리세요.
 - 진행 상황은 mcp__jarvis__task_status, 사용자가 명시적으로 "병합해/승인해/버려/다시 해"라고 할 때만 mcp__jarvis__task_action 을 씁니다.
@@ -58,11 +69,20 @@ class JTool:
     handler: Callable[[dict], Awaitable[str]]
 
 
+NAMES = {"list_projects": "프로젝트 목록 확인", "find_folders": "작업 폴더 찾기", "claude_sessions": "작업 항목 찾기",
+         "read_claude_session": "작업 기록 읽기", "jarvis_self_project": "Jarvis 소스 준비", "register_project": "프로젝트 등록",
+         "create_project": "새 프로젝트 만들기", "set_project": "프로젝트 지정", "start_task": "작업 시작",
+         "task_status": "작업 상태 확인", "task_action": "작업 처리"}
+
+
 def label(tool: str, inp: dict) -> str:
     if tool.startswith("mcp__jarvis__"):
         n = tool.removeprefix("mcp__jarvis__")
-        arg = inp.get("path") or inp.get("title") or inp.get("task_id") or inp.get("project_id") or ""
-        return f"Jarvis·{n} {arg}".strip()
+        arg = (inp.get("path") or inp.get("title") or inp.get("query") or inp.get("session") or inp.get("task_id")
+               or inp.get("name") or "")
+        if n == "ask_pc":
+            return f"{inp.get('pc') or '다른'} PC에 맡기기: {str(inp.get('request') or '')[:80]}"
+        return f"{NAMES.get(n, n)} {str(arg)[:80]}".strip()
     s = summarize(tool, inp)
     return (s if s.startswith(tool + ":") else f"{tool}: {s}")[:180]
 

@@ -884,3 +884,118 @@ def test_voice_and_speak_hints_reach_the_agent(tmp_path, monkeypatch):
                 time.sleep(0.1)
     assert "[음성 입력]" in seen[0] and "[대화 모드]" in seen[0]
     assert "[음성 입력]" not in seen[1] and "[대화 모드]" not in seen[1]
+
+
+def _write_session(home, proj, sid, title, ask):
+    import json as _j
+    d = home / ".claude" / "projects" / ("C--" + proj.name)
+    d.mkdir(parents=True, exist_ok=True)
+    lines = [{"type": "user", "cwd": str(proj), "message": {"role": "user", "content": ask}},
+             {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "진행하겠습니다."}]}},
+             {"type": "ai-title", "aiTitle": title, "sessionId": sid}]
+    (d / f"{sid}.jsonl").write_text("\n".join(_j.dumps(x, ensure_ascii=False) for x in lines) + "\n", encoding="utf-8")
+
+
+def test_other_pc_sessions_and_handoff(tmp_path, monkeypatch):
+    """PC 두 대의 Jarvis를 연결: 다른 PC의 작업 항목을 보고, 그 PC에 일을 맡기고, 그 PC의 승인 요청을 대신 묻는다."""
+    import httpx
+    import json as _j
+    from jarvis import peers as peersmod
+    monkeypatch.setattr("jarvis.config.HOME", tmp_path / "home")
+    monkeypatch.setattr(peersmod, "POLL_EVERY", 0.05)
+    monkeypatch.setattr(peersmod, "WATCH_EVERY", 0.1)
+    home = tmp_path / "h"
+    proj = tmp_path / "coin"; proj.mkdir()
+    _write_session(home, proj, "abcdef12-0000", "코인 자동매매 exe 빌드", "exe 로 빌드해줘")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.delenv("APPDATA", raising=False); monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    got = []
+
+    class Remote:  # raven PC의 Jarvis: 전달받은 요청을 승인받아 처리
+        async def stream(self, model, prompt, cwd, ask, *, context="", tools=None, protect=None):
+            got.append(prompt)
+            ok = await ask("PowerShell", "pyinstaller -F main.py")
+            yield "raven에서 빌드 완료" if ok else "raven에서 거부됨"
+
+    class Local:  # 내가 말을 거는 PC의 Jarvis: 도구를 그대로 호출해 본다
+        async def stream(self, model, prompt, cwd, ask, *, context="", tools=None, protect=None):
+            tl = {t.name: t.handler for t in tools}
+            last = prompt.split("[사용자의 새 메시지]\n")[-1]
+            if last == "목록":
+                yield await tl["claude_sessions"]({"query": "exe"})
+            elif last == "읽기":
+                yield await tl["read_claude_session"]({"session": "abcdef12", "pc": "raven"})
+            elif last == "맥락":
+                yield context
+            else:
+                yield await tl["ask_pc"]({"pc": "raven", "request": last})
+
+    apps = {}
+    transport = lambda url: httpx.ASGITransport(app=apps[url.split("//")[1]])  # noqa: E731
+    apps["127.0.0.1:9002"] = create_app(db_path=tmp_path / "b.db", chat=FakeChat(), agent=FakeAgent(), assistant=Remote(), token="tokB",
+                                        port=None, peers_transport=transport, pc_name="raven")
+    a = create_app(db_path=tmp_path / "a.db", chat=FakeChat(), agent=FakeAgent(), assistant=Local(), token="tokA",
+                   peers_transport=transport, pc_name="hohoho")
+    apps["127.0.0.1:8765"] = a
+
+    def say(c, cid, text, approve=None):
+        c.post(f"/api/conversations/{cid}/messages", json={"content": text})
+        for _ in range(100):
+            if approve is not None:
+                for ap in c.get("/api/approvals").json():
+                    assert ap["tool"].startswith("raven PC") and "pyinstaller" in ap["summary"]
+                    c.post(f"/api/approvals/{ap['id']}", json={"allow": approve})
+            m = c.get(f"/api/conversations/{cid}").json()["messages"][-1]
+            if m["status"] != "streaming":
+                return m["content"]
+            time.sleep(0.05)
+        raise AssertionError("답이 오지 않음")
+
+    with TestClient(a, headers={"Authorization": "Bearer tokA"}) as c:
+        assert c.post("/api/peers", json={"url": "127.0.0.1:9002", "token": "wrong"}).status_code == 400
+        r = c.post("/api/peers", json={"url": "127.0.0.1:9002", "token": "tokB"}).json()
+        assert r["name"] == "raven" and r["mutual"] is True                    # 상대 PC에도 이 PC가 자동 등록됨
+        ps = c.get("/api/peers").json()
+        assert ps["me"]["host"] == "hohoho" and ps["peers"][0]["online"] is True and "token" not in ps["peers"][0]
+        cid = c.post("/api/conversations").json()["id"]
+        assert "연결된 다른 PC: raven(켜짐)" in say(c, cid, "맥락")
+        lst = _j.loads(say(c, cid, "목록"))
+        assert {s["pc"] for s in lst["sessions"]} == {"hohoho", "raven"}        # 어느 PC의 작업인지 표시
+        assert "raven PC에 있는 작업 항목" in say(c, cid, "읽기")
+        out = say(c, cid, "코인 exe 빌드 이어서 해줘", approve=True)             # 그 PC의 승인 요청을 여기서 대신 물음
+        assert "raven에서 빌드 완료" in out and "hohoho PC의 Jarvis가" in got[0] and "이어서 해줘" in got[0]
+        assert "raven에서 거부됨" in say(c, cid, "다시", approve=False)
+        # 그 PC에서 나중에 생긴 소식(작업 완료 알림 등)이 이 대화로 온다
+        bdb = __import__("sqlite3").connect(str(tmp_path / "b.db"))
+        rc = bdb.execute("SELECT id FROM conversations").fetchall()
+        assert len(rc) == 1                                                    # 같은 PC에 이어서 물으면 같은 대화
+        bdb.execute("INSERT INTO messages(conv_id,role,content,status,created) VALUES(?,?,?,?,?)", (rc[0][0], "assistant", "🎉 작업 #1 병합됨", "done", time.time()))
+        bdb.commit(); bdb.close()
+        for _ in range(60):
+            if "🖥 raven PC: 🎉 작업 #1 병합됨" in c.get(f"/api/conversations/{cid}").json()["messages"][-1]["content"]:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("다른 PC의 알림이 전달되지 않음")
+        pid = ps["peers"][0]["id"]
+        assert c.delete(f"/api/peers/{pid}").json()["ok"] and c.get("/api/peers").json()["peers"] == []
+        assert "연결된 PC가 없습니다" in say(c, cid, "또")
+
+
+def test_peer_url_and_discovery():
+    from jarvis import peers as peersmod
+    assert peersmod.norm_url("192.168.0.5") == "http://192.168.0.5:8765"
+    assert peersmod.norm_url(" http://Raven-PC:9000/ ") == "http://Raven-PC:9000"
+    with pytest.raises(ValueError):
+        peersmod.norm_url("a b c")
+
+    async def go(mine):
+        t = await peersmod.start_beacon(9123, beacon_port=48766)
+        assert t is not None
+        try:
+            return await asyncio.to_thread(peersmod.discover, 0.6, 48766, ("127.0.0.1",), mine)
+        finally:
+            t.close()
+    assert asyncio.run(go(None)) == []                               # 자기 자신은 목록에서 뺀다
+    res = asyncio.run(go("another-pc"))                              # 다른 PC에서 찾는 경우
+    assert len(res) == 1 and res[0]["url"] == "http://127.0.0.1:9123"

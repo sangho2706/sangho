@@ -20,6 +20,7 @@ from .agent import SDKAgent
 from .bus import Bus
 from .chat import ChatError, default_chat, to_api_messages, transcript
 from . import updater
+from . import peers as peersmod
 from .assistant import Assistant, JTool, dump, is_protected_path
 from .config import CHAT_MODELS, EFFORTS, HOME, IMPL_MODELS, get_token, os_info
 from .db import DB
@@ -32,8 +33,19 @@ UPLOAD_NAME = re.compile(r"[0-9a-f]{16}\.(png|jpg|gif|webp|bmp)")
 IMG_SIGS = [(b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF87a", "gif"), (b"GIF89a", "gif"), (b"RIFF", "webp"), (b"BM", "bmp")]
 
 
-def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assistant=None) -> FastAPI:
-    app = FastAPI(title="Jarvis")
+def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assistant=None, port=None, peers_transport=None, pc_name=None) -> FastAPI:
+    import contextlib
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        beacon = await peersmod.start_beacon(port) if port else None  # 같은 네트워크의 다른 Jarvis가 이 PC를 찾을 수 있게
+        try:
+            yield
+        finally:
+            if beacon:
+                beacon.close()
+
+    app = FastAPI(title="Jarvis", lifespan=lifespan)
     from . import config as _cfg
     UPLOADS = _cfg.HOME / "uploads"  # 첨부 이미지 저장 폴더
     db = DB(db_path or HOME / "jarvis.db")
@@ -45,6 +57,10 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
     trusted: dict[int, float] = {}  # conv_id -> 묻지 않고 허용할 만료 시각
     tok = token or get_token()
     streaming: dict[int, asyncio.Task] = {}
+    peers = peersmod.Peers(db, peers_transport)
+    whoiam = lambda: dict(peersmod.me(), **({"host": pc_name} if pc_name else {}))  # noqa: E731
+    asking: set[tuple[int, int]] = set()          # (대화, PC) — 다른 PC의 답을 기다리는 중
+    watchers: dict[tuple[int, int], asyncio.Task] = {}
     for m in db.q("SELECT id FROM messages WHERE status='streaming'"):
         db.update("messages", m["id"], status="error")
 
@@ -359,6 +375,7 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
         return res
 
     def jtools(cid) -> list[JTool]:
+        host = whoiam()["host"]
         """대화 하나에 묶인 Jarvis 전용 도구들(에이전트가 스스로 프로젝트를 찾고·등록하고·작업을 시작/확인)."""
         def conv():
             return db.one("SELECT * FROM conversations WHERE id=?", (cid,))
@@ -463,20 +480,70 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
             await fn()
             return f"작업 #{tid}: {act_} 처리됨"
 
+        def is_me(name):
+            n = str(name or "").strip().lower()
+            return n in ("", "이 pc", "this", "local", "여기") or n == host.lower()
+
+        async def gather_sessions(q, want):
+            out, pcs = [], [{"pc": host, "this_pc": True}]
+            if is_me(want) or not want:
+                out += [dict(m, pc=host) for m in await asyncio.to_thread(local_sessions, q)]
+            for p in peers.all():
+                if want and not is_me(want) and peers.find(want) != p:
+                    continue
+                if want and is_me(want):
+                    continue
+                try:
+                    rs = await peers.call(p, "GET", "/sessions", params={"query": q}, timeout=8)
+                    out += [dict(m, pc=p["name"]) for m in rs]
+                    pcs.append({"pc": p["name"], "online": True})
+                except Exception as e:  # noqa: BLE001
+                    pcs.append({"pc": p["name"], "online": False, "note": str(e)[:120]})
+            if want and not is_me(want) and not peers.find(want):
+                pcs.append({"pc": want, "online": False, "note": "연결된 PC 목록에 없는 이름"})
+            return sorted(out, key=lambda m: m["updated"], reverse=True)[:80], pcs
+
         async def claude_sessions(a):
-            from . import sessions
-            ss = await asyncio.to_thread(sessions.list_sessions, 300)
-            q = str(a.get("query") or "").lower().strip()
-            if q:
-                ss = [m for m in ss if q in " ".join((m["title"], m["cwd"], m["first"], m["last_prompt"])).lower()] or ss
-            return dump([{"id": m["id"], "title": m["title"], "folder": m["cwd"] or "(폴더 없음)", "branch": m["branch"],
-                          "updated": time.strftime("%Y-%m-%d %H:%M", time.localtime(m["mtime"])), "user_turns": m["turns"],
-                          "first_request": m["first"][:150], "last_request": m["last_prompt"][:150]} for m in ss[:60]])
+            q, want = str(a.get("query") or "").strip(), str(a.get("pc") or "").strip()
+            ss, pcs = await gather_sessions(q, want)
+            note = ""
+            if q and not ss:
+                ss, pcs = await gather_sessions("", want)
+                note = f"'{q}' 와 맞는 항목이 없어 최근 목록 전체를 보여 줍니다. 제목이 다를 수 있으니 내용으로 판단하세요."
+            return dump({"pcs": pcs, "note": note, "sessions": ss} if (len(pcs) > 1 or note) else {"pc": host, "sessions": ss})
 
         async def read_session(a):
             from . import sessions
-            return await asyncio.to_thread(sessions.read, str(a.get("session") or ""), int(a.get("max_chars") or 15000),
-                                           str(a.get("query") or ""))
+            sid, q, n = str(a.get("session") or ""), str(a.get("query") or ""), int(a.get("max_chars") or 15000)
+            want = str(a.get("pc") or "").strip()
+            if is_me(want):
+                try:
+                    return await asyncio.to_thread(sessions.read, sid, n, q)
+                except ValueError:
+                    if want or not peers.all():
+                        raise
+            for p in ([peers.find(want)] if want and not is_me(want) else peers.all()):
+                if not p:
+                    raise ValueError(f"'{want}' 라는 연결된 PC가 없습니다. 연결된 PC: {[x['name'] for x in peers.all()] or '없음'}")
+                try:
+                    r = await peers.call(p, "GET", "/sessions/read", params={"session": sid, "query": q, "max_chars": n}, timeout=20)
+                    return f"[{p['name']} PC에 있는 작업 항목]\n" + r["text"]
+                except RuntimeError:
+                    continue  # 그 PC에는 없는 항목
+            raise ValueError(f"'{sid}' 에 해당하는 작업 항목을 찾지 못했습니다. claude_sessions 로 목록을 확인하세요.")
+
+        async def ask_pc(a):
+            p = peers.find(a.get("pc"))
+            if not p:
+                return (f"'{a.get('pc')}' 라는 연결된 PC가 없습니다. 연결된 PC: {[x['name'] for x in peers.all()] or '없음'}. "
+                        "없다면 사용자에게 설정(⚙) → '다른 PC 연결'에서 그 PC의 Jarvis 주소와 토큰을 한 번 등록하라고 안내하세요.")
+            req = str(a.get("request") or "").strip()
+            if not req:
+                raise ValueError("request(그 PC에서 할 일)를 적어 주세요")
+            try:
+                return await remote_ask(cid, p, req)
+            except (ConnectionError, PermissionError) as e:
+                return str(e)
 
         async def self_project(a):
             from . import selfdev
@@ -494,11 +561,16 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
             JTool("list_projects", "Jarvis에 등록된 프로젝트 목록(id, 이름, 경로, git 상태, 최근 작업)과 이 대화에 지정된 프로젝트.", S(), list_projects),
             JTool("find_folders", "이 PC에서 사용자가 Claude Code로 작업했던 폴더들과 대화 제목. 사용자가 말하는 프로젝트의 위치를 찾을 때 먼저 사용. query로 이름/제목 검색.",
                   S(query=st), find_folders),
-            JTool("claude_sessions", "이 PC의 Claude Code 작업 항목 목록(Claude 앱 왼쪽 목록에 보이는 대화들: 제목, 폴더, 마지막 시각, 첫/마지막 요청). "
-                  "사용자가 '그 작업/그 채팅/~하던 거' 를 물으면 먼저 사용. query 로 제목·폴더·요청 검색.", S(query=st), claude_sessions),
+            JTool("claude_sessions", "Claude Code 작업 항목 목록(Claude 앱 왼쪽 목록에 보이는 대화들: 제목, 폴더, 마지막 시각, 첫/마지막 요청). "
+                  "이 PC와 연결된 다른 PC의 항목을 함께 보여 주며 각 항목의 pc 가 그 작업을 한 PC다. "
+                  "사용자가 '그 작업/그 채팅/~하던 거' 를 말하면 먼저 사용. query 로 제목·폴더·요청 검색, pc 로 특정 PC만.", S(query=st, pc=st), claude_sessions),
             JTool("read_claude_session", "작업 항목 하나의 실제 대화 내용(사용자 요청과 Claude 답, 도구 사용 요약)을 읽는다. session 은 id(앞 8자 가능) 또는 제목 일부. "
-                  "길면 최근 부분 위주, query 를 주면 그 단어가 나온 대목 위주.",
-                  {"type": "object", "properties": {"session": st, "query": st, "max_chars": it}, "required": ["session"]}, read_session),
+                  "길면 최근 부분 위주, query 를 주면 그 단어가 나온 대목 위주. 다른 PC의 항목이면 pc 에 그 PC 이름.",
+                  {"type": "object", "properties": {"session": st, "query": st, "max_chars": it, "pc": st}, "required": ["session"]}, read_session),
+            JTool("ask_pc", "연결된 다른 PC의 Jarvis에게 일을 맡긴다(그 PC에 있는 폴더·프로젝트·작업 항목을 다루는 일). request 에는 그 PC의 Jarvis가 "
+                  "혼자 이해할 수 있게 무엇을 어디서(작업 항목 제목/폴더) 어떻게 할지 구체적으로 적는다. 그 PC에서 필요한 승인은 여기 사용자에게 대신 묻고, "
+                  "작업이 끝나면 이 대화로 알림이 온다. 같은 PC에 이어서 물으면 같은 대화가 이어진다.",
+                  {"type": "object", "properties": {"pc": st, "request": st}, "required": ["pc", "request"]}, ask_pc),
             JTool("jarvis_self_project", "Jarvis 앱 자신을 고칠 때: Jarvis 소스 저장소를 준비(처음이면 GitHub에서 받음)하고 이 대화의 프로젝트로 지정. "
                   "이후 소스를 읽고 start_task 로 작업. 병합되면 Jarvis 에 자동 반영·재시작.", S(), self_project),
             JTool("register_project", "PC의 기존 폴더를 프로젝트로 등록하고 이 대화의 프로젝트로 지정(이미 등록돼 있으면 지정만). git이 아니면 사용자 승인 후 초기화.",
@@ -535,9 +607,15 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
                 ov = await asyncio.to_thread(sessions.overview, 25)
             except Exception:  # noqa: BLE001
                 ov = ""
+            who = whoiam()
+            others = await peers.status()
+            ctx += (f"\n\n[이 PC: {who['host']} (사용자 {who['user']})] "
+                    + ("연결된 다른 PC: " + ", ".join(f"{o['name']}({'켜짐' if o['online'] else '꺼져 있음'})" for o in others)
+                       + " — 그 PC들의 작업 항목은 claude_sessions 로 함께 볼 수 있고, 그 PC에서 할 일은 ask_pc 로 맡깁니다."
+                       if others else "연결된 다른 PC 없음(다른 PC에서 한 작업은 그 PC의 Jarvis를 설정 → '다른 PC 연결'로 연결해야 보임)."))
             if ov:
-                ctx += ("\n\n[이 PC의 Claude Code 작업 항목(Claude 앱 왼쪽 목록, 최근순). 내용은 read_claude_session 으로 읽을 수 있음. "
-                        "클라우드(☁)에서 한 작업은 이 PC에 기록이 없어 여기 안 나옴]\n" + ov)
+                ctx += (f"\n\n[이 PC({who['host']})의 Claude Code 작업 항목(Claude 앱 왼쪽 목록, 최근순). 내용은 read_claude_session 으로 읽을 수 있음. "
+                        "클라우드(☁)에서 한 작업은 PC에 기록이 없어 여기 안 나옴]\n" + ov)
             msgs = to_api_messages(db.q("SELECT * FROM messages WHERE conv_id=? AND id<? ORDER BY id", (cid, mid)))
             if mode == "chat":  # 가벼운 대화 전용(도구 없음)
                 stream = chat.stream(model, ctx, msgs)
@@ -640,6 +718,163 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
         model = db.settings()["chat_model"]
         streaming[cid] = asyncio.create_task(run_chat(cid, mid, c["project_id"], model, mode, m.voice, m.speak))
         return {"user_id": uid, "assistant_id": mid}
+
+    # ---------------- 다른 PC의 Jarvis 연결
+    def local_sessions(query: str = "", limit: int = 60) -> list[dict]:
+        from . import sessions
+        ss = sessions.list_sessions(400)
+        q = (query or "").lower().strip()
+        if q:
+            ss = [m for m in ss if q in " ".join((m["title"], m["cwd"], m["first"], m["last_prompt"])).lower()]
+        return [{"id": m["id"], "title": m["title"], "folder": m["cwd"] or "(폴더 없음)", "branch": m["branch"],
+                 "updated": time.strftime("%Y-%m-%d %H:%M", time.localtime(m["mtime"])), "user_turns": m["turns"],
+                 "first_request": m["first"][:150], "last_request": m["last_prompt"][:150]} for m in ss[:limit]]
+
+    @app.get("/api/whoami", dependencies=[api])
+    async def whoami():
+        return whoiam()
+
+    @app.get("/api/sessions", dependencies=[api])
+    async def api_sessions(query: str = ""):
+        return await asyncio.to_thread(local_sessions, query)
+
+    @app.get("/api/sessions/read", dependencies=[api])
+    @guarded
+    async def api_session_read(session: str, query: str = "", max_chars: int = 15000):
+        from . import sessions
+        return {"text": await asyncio.to_thread(sessions.read, session, min(max_chars, 60000), query)}
+
+    class NewPeer(BaseModel):
+        url: str = ""
+        token: str
+        mutual: bool = True   # 상대 PC에도 이 PC를 자동 등록(양쪽에서 서로 쓸 수 있게)
+        back_port: int = 0    # (상대가 보낸 자동 등록) 요청을 보낸 PC의 Jarvis 포트
+
+    @app.get("/api/peers", dependencies=[api])
+    async def list_peers(request: Request):
+        url = f"http://{peersmod.lan_ip()}:{port or request.url.port or peersmod.PORT}"
+        return {"me": dict(whoiam(), url=url), "peers": await peers.status()}
+
+    @app.get("/api/peers/discover", dependencies=[api])
+    async def discover_peers():
+        known = {p["url"] for p in peers.all()}
+        return [d for d in await asyncio.to_thread(peersmod.discover) if d["url"] not in known]
+
+    @app.post("/api/peers", dependencies=[api])
+    async def add_peer(b: NewPeer, request: Request):
+        url = b.url
+        if b.back_port and request.client:  # 상대가 실제로 접속해 온 주소로 등록
+            url = f"http://{request.client.host}:{b.back_port}"
+        try:
+            p = await peers.add(url, b.token, whoiam()["host"])
+        except (ValueError, ConnectionError, PermissionError, RuntimeError) as e:
+            raise HTTPException(400, str(e))
+        back = None
+        if b.mutual and not b.back_port:
+            try:
+                await peers.call(p, "POST", "/peers", {"token": tok, "mutual": False, "back_port": port or request.url.port or peersmod.PORT})
+                back = True
+            except Exception as e:  # noqa: BLE001 — 한쪽 방향만으로도 이 PC에서는 쓸 수 있음
+                back = str(e)
+        return {"id": p["id"], "name": p["name"], "url": p["url"], "mutual": back}
+
+    @app.delete("/api/peers/{peer_id}", dependencies=[api])
+    async def del_peer(peer_id: int):
+        peers.remove(peer_id)
+        for k in [k for k in watchers if k[1] == peer_id]:
+            watchers.pop(k).cancel()
+        return {"ok": True}
+
+    def post_note(cid, txt):
+        mid = db.x("INSERT INTO messages(conv_id,role,content,status,created) VALUES(?,?,?,?,?)", (cid, "assistant", txt, "done", db.now()))
+        bus.publish({"type": "chat.done", "conv_id": cid, "msg_id": mid, "text": txt})
+
+    async def watch_remote(cid, peer):
+        """다른 PC에 맡긴 일의 뒷소식(작업 완료·검토 요청 알림)을 이 대화로 가져온다."""
+        fails, end = 0, time.time() + 6 * 3600
+        while time.time() < end and fails < 20:
+            await asyncio.sleep(peersmod.WATCH_EVERY)
+            link = db.one("SELECT * FROM peer_convs WHERE conv_id=? AND peer_id=?", (cid, peer["id"]))
+            if not link or not db.one("SELECT id FROM conversations WHERE id=?", (cid,)):
+                return
+            if (cid, peer["id"]) in asking:
+                continue
+            try:
+                conv = await peers.call(peer, "GET", f"/conversations/{link['remote_conv']}", timeout=8)
+                fails = 0
+            except RuntimeError:
+                return  # 그 PC에서 대화가 지워짐
+            except Exception:  # noqa: BLE001
+                fails += 1
+                continue
+            new = [m for m in conv["messages"] if m["id"] > link["seen"] and m["role"] == "assistant" and m["status"] != "streaming"]
+            if new and (cid, peer["id"]) not in asking:
+                db.x("UPDATE peer_convs SET seen=? WHERE conv_id=? AND peer_id=?", (max(m["id"] for m in new), cid, peer["id"]))
+                for m in new:
+                    if m["content"].strip():
+                        post_note(cid, f"🖥 {peer['name']} PC: {m['content'][:3000]}")
+
+    async def remote_ask(cid, peer, req, wait=900) -> str:
+        """다른 PC의 Jarvis에게 요청을 전달하고 답을 받아 온다. 그 PC에서 생긴 승인 요청은 이 대화의 사용자에게 대신 묻는다."""
+        key = (cid, peer["id"])
+        link = db.one("SELECT * FROM peer_convs WHERE conv_id=? AND peer_id=?", key)
+        rcid = link["remote_conv"] if link else None
+        if rcid:
+            try:
+                await peers.call(peer, "GET", f"/conversations/{rcid}", timeout=8)
+            except RuntimeError:
+                rcid = None  # 그 PC에서 대화가 지워졌으면 새로 만든다
+        if not rcid:
+            rcid = (await peers.call(peer, "POST", "/conversations"))["id"]
+            db.x("INSERT OR REPLACE INTO peer_convs(conv_id,peer_id,remote_conv,seen) VALUES(?,?,?,0)", (cid, peer["id"], rcid))
+        text = (f"{req}\n\n[{whoiam()['host']} PC의 Jarvis가 사용자를 대신해 전달한 요청입니다. 사용자는 지금 이 PC 앞에 없으니 "
+                f"되묻지 말고 이 PC에서 직접 처리한 뒤 결과를 간단히 알려 주세요.]")
+        asking.add(key)
+        try:
+            for _ in range(30):  # 그 PC가 앞선 요청에 아직 답하는 중이면 잠깐 기다린다
+                try:
+                    r = await peers.call(peer, "POST", f"/conversations/{rcid}/messages", {"content": text, "mode": "auto"})
+                    break
+                except RuntimeError as e:
+                    if "답변 중" not in str(e):
+                        raise
+                    await asyncio.sleep(2)
+            else:
+                return f"{peer['name']} PC가 앞선 요청을 아직 처리 중입니다. 잠시 후 다시 시도하세요."
+            mid = r["assistant_id"]
+            bus.publish({"type": "chat.status", "conv_id": cid, "text": f"🖥 {peer['name']} PC에 전달했어요"})
+            end, fails = time.time() + wait, 0
+            while time.time() < end:
+                await asyncio.sleep(peersmod.POLL_EVERY)
+                try:
+                    for ap in await peers.call(peer, "GET", "/approvals", timeout=8):
+                        if ap["conv_id"] == rcid:
+                            ok = await ask_user(cid, f"{peer['name']} PC · {ap['tool']}", ap["summary"])
+                            try:
+                                await peers.call(peer, "POST", f"/approvals/{ap['id']}", {"allow": ok}, timeout=8)
+                            except RuntimeError:
+                                pass  # 그 사이 만료/처리됨
+                    conv = await peers.call(peer, "GET", f"/conversations/{rcid}", timeout=8)
+                    fails = 0
+                except ConnectionError:
+                    fails += 1
+                    if fails >= 8:
+                        raise
+                    continue
+                m = next((x for x in conv["messages"] if x["id"] == mid), None)
+                if m and m["status"] != "streaming":
+                    db.x("UPDATE peer_convs SET seen=? WHERE conv_id=? AND peer_id=?", (max(x["id"] for x in conv["messages"]), cid, peer["id"]))
+                    if key not in watchers or watchers[key].done():
+                        watchers[key] = asyncio.create_task(watch_remote(cid, peer))
+                    return (f"[{peer['name']} PC의 Jarvis가 한 답]\n" + (m["content"] or "(내용 없음)")[:8000]
+                            + ("" if m["status"] == "done" else "\n(그 PC에서 오류로 끝났습니다)"))
+            return f"{peer['name']} PC에서 아직 처리 중입니다(시간이 오래 걸림). 끝나면 이 대화에 알림이 옵니다."
+        except asyncio.CancelledError:  # 사용자가 중단하면 그 PC의 처리도 멈춘다
+            with contextlib.suppress(Exception):
+                await asyncio.shield(peers.call(peer, "POST", f"/conversations/{rcid}/stop", timeout=5))
+            raise
+        finally:
+            asking.discard(key)
 
     # ---------------- 이미지 첨부(붙여넣기/끌어놓기/사진 선택)
     class Upload(BaseModel):

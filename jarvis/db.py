@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, project_id INTEGER, con
   cost REAL DEFAULT 0, created REAL, updated REAL);
 CREATE TABLE IF NOT EXISTS task_events(id INTEGER PRIMARY KEY, task_id INTEGER, ts REAL, kind TEXT, text TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS peers(id INTEGER PRIMARY KEY, name TEXT, url TEXT UNIQUE, token TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS peer_convs(conv_id INTEGER, peer_id INTEGER, remote_conv INTEGER, seen INTEGER DEFAULT 0,
+  PRIMARY KEY(conv_id, peer_id));
 CREATE INDEX IF NOT EXISTS ix_msg ON messages(conv_id);
 CREATE INDEX IF NOT EXISTS ix_ev ON task_events(task_id);
 """

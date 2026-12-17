@@ -33,7 +33,7 @@ def main():
         print(f"         폰 : http://{lan_ip()}:{a.port}   (같은 Wi-Fi/Tailscale)")
     print(f" 접속 토큰 : {tok}")
     print("=" * 56)
-    uvicorn.run(create_app(), host=a.host, port=a.port, log_level="warning")
+    uvicorn.run(create_app(port=a.port), host=a.host, port=a.port, log_level="warning")
 
 
 if __name__ == "__main__":
