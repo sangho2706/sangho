@@ -39,6 +39,7 @@ function md(src) {
   s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
   s = s.replace(/\n*\[첨부 이미지: [^\]\n]*?([0-9a-f]{16}\.(?:png|jpg|gif|webp|bmp))\]/g, (_, f) =>
     `<a href="/api/uploads/${f}?token=${encodeURIComponent(S.token)}" target="_blank"><img class="att" src="/api/uploads/${f}?token=${encodeURIComponent(S.token)}" loading="lazy"></a>`);
+  s = s.replace(/\n[ \t]*-{3,}[ \t]*(?=\n|$)\n?/g, '<hr class="sep">');   // 대화 모드: 이 선 아래는 화면 전용(읽지 않음)
   s = s.replace(/작업 #(\d+)/g, '<a href="#/t/$1" style="color:var(--acc)">작업 #$1</a>');
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => blocks[i]);
 }
@@ -76,11 +77,12 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) { if
 function onEvent(ev) {
   if (ev.type === "chat.delta") {
     const el = document.querySelector(`[data-mid="${ev.msg_id}"]`);
-    if (el) { S.chatStream[ev.msg_id] = (S.chatStream[ev.msg_id] || el.dataset.raw || "") + ev.text; el.dataset.raw = S.chatStream[ev.msg_id]; el.innerHTML = md(S.chatStream[ev.msg_id]); scrollMsgs(); }
+    if (el) { S.chatStream[ev.msg_id] = (S.chatStream[ev.msg_id] || el.dataset.raw || "") + ev.text; el.dataset.raw = S.chatStream[ev.msg_id]; el.innerHTML = md(S.chatStream[ev.msg_id]); scrollMsgs();
+      if (S.cur && S.cur.cid === ev.conv_id) Speaker.feed(ev.msg_id, S.chatStream[ev.msg_id], false); }
   } else if (ev.type === "chat.done" || ev.type === "chat.error") {
     if (ev.error) toast("⚠ " + ev.error);
-    if (ev.type === "chat.done" && S.cur && S.cur.cid === ev.conv_id && localStorage.getItem("jv_tts") === "1")
-      speak(S.chatStream[ev.msg_id] || document.querySelector(`[data-mid="${ev.msg_id}"]`)?.dataset.raw || "");
+    if (ev.type === "chat.done" && S.cur && S.cur.cid === ev.conv_id) { S.replyAt = Date.now();
+      Speaker.feed(ev.msg_id, S.chatStream[ev.msg_id] || document.querySelector(`[data-mid="${ev.msg_id}"]`)?.dataset.raw || ev.text || "", true); }
     if (document.querySelector(`[data-mid="${ev.msg_id}"]`) || (S.cur && S.cur.cid === ev.conv_id && $("#side"))) route();
     if (ev.type === "chat.done") notify("Jarvis", "답변이 도착했습니다");
   } else if (ev.type === "conv.project") {
@@ -101,8 +103,8 @@ function onEvent(ev) {
 // 호출어/명령 필터/전부처리 모드는 합친 문장에 적용. "취소"는 모은 말 버리기, "...끝/전송"은 즉시 처리.
 const HOLD = { "1.5": 1500, "2.5": 2500, "4": 4000, "6": 6000 };
 function startWake(SR) {
-  if (S.rec) return; let armedUntil = 0; const buf = []; let timer = null;
-  const rec = S.rec = new SR(); rec.lang = "ko-KR"; rec.continuous = true; rec.interimResults = true;
+  if (S.rec) return; const buf = []; let timer = null;
+  const rec = S.rec = new SR(); rec.lang = "ko-KR"; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 3;
   const holdMs = () => HOLD[localStorage.getItem("jv_hold") || "2.5"] || 2500;
   const clean = t => t.replace(/\s+/g, " ").replace(/(\S+)(\s+\1)+/g, "$1").trim();  // 더듬은 반복 제거
   const flush = () => {
@@ -110,24 +112,32 @@ function startWake(SR) {
     if (!text) return;
     text = text.replace(/\s*(전송|보내줘|끝)\s*$/, "").trim();
     if (!text) return;
-    handle(text);
+    handle(fixSpeech(text, lastAssistant()));   // 번호 답("일번"→"일본" 오인식)·물음표 보정
   };
   const handle = text => {
     const wake = text.match(/(자비스|쟈비스|제이비스|jarvis)[\s,.!?]*(.*)$/i);
     const stripped = text.replace(/^(자비스|쟈비스|제이비스|jarvis)[\s,.!?]*/i, "").trim();
-    const send = c => { if (S.lastCmd === c && Date.now() - S.lastAt < 4000) return; S.lastCmd = c; S.lastAt = Date.now(); cap("📨 전송: " + c); toast("🎤 " + c); window._jvSend?.(c); };
-    if (S.wakeMode === "all") { /^(네|응|어|음|아|으|그|저|오|와|예|아니|그래|맞아)[.!?\s]*$/.test(stripped) || stripped.length < 3 ? cap("🙈 너무 짧아 무시: " + text) : send(stripped); }
-    else if (wake && wake[2].trim()) { armedUntil = 0; send(wake[2].trim()); }
-    else if (wake) { armedUntil = Date.now() + 10000; cap("🎧 네, 말씀하세요"); }
-    else if (Date.now() < armedUntil) { armedUntil = 0; send(text); }
+    const send = c => { if (S.lastCmd === c && Date.now() - S.lastAt < 4000) return; S.lastCmd = c; S.lastAt = Date.now(); cap("📨 전송: " + c); toast("🎤 " + c); window._jvSend?.(c, { voice: true }); };
+    // Jarvis가 방금 묻거나 선택지를 줬으면 "네", "1번" 같은 짧은 답도 받는다. 그 외의 짧은 소리는 잡음으로 본다.
+    const expecting = expectsAnswer(lastAssistant()) && Date.now() - Math.max(S.replyAt || 0, S.speakEnd || 0) < 60000;
+    const filler = /^(어|음|아|으|그|저|오|와|흠)[.!?\s]*$/.test(stripped), yn = /^(네|응|예|아니|아니요|그래|맞아|좋아|싫어|\d+번?)[.!?\s]*$/.test(stripped);
+    if (S.wakeMode === "all") { !filler && (expecting ? (yn || stripped.length >= 2) : (!yn && stripped.length >= 3)) ? send(stripped) : cap("🙈 너무 짧아 무시: " + text); }
+    else if (wake && wake[2].trim()) { S.armedUntil = 0; send(wake[2].trim()); }
+    else if (wake) { S.armedUntil = Date.now() + 10000; cap("🎧 네, 말씀하세요"); }
+    else if (Date.now() < (S.armedUntil || 0)) { S.armedUntil = 0; send(text); }
     else cap("🙈 호출어 없음: " + text);
   };
   const arm = () => { clearTimeout(timer); timer = setTimeout(flush, holdMs()); };
   rec.onstart = () => cap("🟢 듣는 중… 말씀하세요");
   rec.onresult = e => {
-    if (S.speaking || Date.now() - (S.speakEnd || 0) < 900) return;  // 답변을 읽어 주는 소리를 내 말로 착각하지 않게
+    const busy = S.speaking || Date.now() - (S.speakEnd || 0) < 900;  // 답변을 읽어 주는 소리를 내 말로 착각하지 않게
     for (let i = e.resultIndex; i < e.results.length; i++) {
-      const t = e.results[i][0].transcript.trim();
+      const r = e.results[i], alts = Array.from({ length: r.length }, (_, k) => r[k].transcript);
+      if (busy) {  // 읽는 중에는 "그만/잠깐"만 알아듣고 읽기를 멈춘다(끼어들기)
+        if (S.speaking && /(그만|멈춰|멈춰 줘|스톱|스탑|잠깐|조용|됐어|stop)/i.test(alts.join(" "))) { Speaker.stop(); buf.length = 0; cap("⏹ 읽기를 멈췄어요. 말씀하세요"); }
+        continue; }
+      const t = pickAlternative(alts, lastAssistant());
+      if (r.isFinal && isEcho(t, Speaker.recent) && Date.now() - (S.speakEnd || 0) < 6000) { cap("🟢 듣는 중…"); continue; }  // 스피커 소리가 되돌아온 것
       if (!e.results[i].isFinal) { cap("🎤 " + [...buf, t].join(" ") + " …"); arm(); continue; }
       if (/^(취소|다시)$/.test(t)) { buf.length = 0; clearTimeout(timer); cap("↩ 모은 말을 지웠어요"); continue; }
       buf.push(t); cap(`📝 모으는 중: ${clean(buf.join(" "))}  (${(holdMs() / 1000)}초 조용하면 처리 · “끝”이라고 하면 바로 처리 · “취소”)`);
@@ -144,16 +154,41 @@ function looksLikeCommand(t) {
   if (t.length < 3 || t.length > 200) return false;
   return /(해\s*줘|해줘|해\s*주세요|줘|주세요|해봐|해라|하자|켜|꺼|열어|닫아|찾아|알려|보여|만들|바꿔|변경|설정|설치|삭제|지워|실행|정리|확인|읽어|써\s*줘|해$|요\?$|까\?$|니\?$|나\?$|뭐|어디|언제|왜|어떻게|\?)/.test(t);
 }
-// 답변 읽어 주기(TTS). 마크다운/코드는 빼고 앞부분만 읽는다.
-function speak(text) {
-  const ss = window.speechSynthesis; if (!ss || !text) return;
-  let t = text.replace(/```[\s\S]*?```/g, " 코드는 화면을 확인하세요. ").replace(/`([^`]*)`/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/https?:\/\/\S+/g, " 링크 ").replace(/[#*_>|~]+/g, " ").replace(/^\s*[-•]\s+/gm, "").replace(/\s+/g, " ").trim();
-  if (t.length > 400) t = t.slice(0, 400).replace(/[^.!?。\n]*$/, "") + " … 나머지는 화면을 확인하세요.";
-  ss.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = "ko-KR"; u.rate = 1.05;
-  u.onstart = () => { S.speaking = true; }; u.onend = u.onerror = () => { S.speaking = false; S.speakEnd = Date.now(); };
-  ss.speak(u);
-}
+// 답변 읽어 주기: 답이 오는 대로 문장 단위로 읽는다. '---' 아래(화면 전용)·코드·도구 줄은 읽지 않는다.
+const ttsOn = () => localStorage.getItem("jv_tts") === "1" && !!window.speechSynthesis;
+const lastAssistant = () => { const l = document.querySelectorAll(".m.assistant"); return l.length ? (l[l.length - 1].dataset.raw || "") : ""; };
+const Speaker = {
+  mid: null, pos: 0, total: 0, capped: false, waited: false, recent: "", timer: null,
+  voice() {  // 가장 자연스러운 한국어 목소리(Edge/WebView2 의 Natural, Chrome 의 Google) 우선
+    const score = v => (/natural|neural/i.test(v.name) ? 4 : 0) + (/online|google/i.test(v.name) ? 2 : 0);
+    return speechSynthesis.getVoices().filter(v => /^ko/i.test(v.lang)).sort((a, b) => score(b) - score(a))[0] || null; },
+  say(text) {
+    text = (text || "").replace(/([^.!?。,\s])[ \t]*\n+/g, "$1. ").replace(/\s+/g, " ").trim(); if (!text || !window.speechSynthesis) return;   // 줄이 바뀌면 한 박자 쉰다
+    const v = this.voice(), beat = () => { this.beat = Date.now(); };
+    for (const part of text.match(/[\s\S]*?[.!?。](?=\s|$)\s*|[\s\S]+$/g) || []) {   // 문장별로 나눠 읽는다(긴 글을 한 번에 넘기면 중간에 끊기는 브라우저가 있음)
+      if (!part.trim()) continue;
+      const u = new SpeechSynthesisUtterance(part.trim()); u.lang = "ko-KR"; if (v) u.voice = v; u.rate = 1.05; u.onstart = u.onend = beat;
+      u.onerror = e => { beat(); if (e.error === "not-allowed" && !this.warned) { this.warned = true; toast("🔈 소리를 내려면 화면을 한 번 눌러 주세요"); } };
+      speechSynthesis.speak(u); }
+    this.recent = (this.recent + " " + text).slice(-600); S.speaking = true; beat();
+    if (!this.timer) { let idle = 0; this.timer = setInterval(() => {   // 읽기가 끝났는지(또는 브라우저가 막았는지) 지켜본다
+      if (Date.now() - this.beat > 25000) speechSynthesis.cancel();      // 아무 진행이 없으면 멈춘 것으로 보고 마이크를 다시 연다
+      idle = (speechSynthesis.speaking || speechSynthesis.pending) ? 0 : idle + 1;
+      if (idle >= 2) { clearInterval(this.timer); this.timer = null; S.speaking = false; S.speakEnd = Date.now();
+        if (expectsAnswer(lastAssistant())) S.armedUntil = Date.now() + 12000; } }, 250); }   // 질문했으면 호출어 없이 바로 답할 수 있게
+  },
+  feed(mid, text, done) {
+    if (!ttsOn() || !text) return;
+    if (this.mid !== mid) { this.stop(); Object.assign(this, { mid, pos: 0, total: 0, capped: false, waited: false, recent: "" }); }
+    if (this.capped) return;
+    let part = nextSpeech(text, this.pos, done); this.pos += part.length;
+    if (this.total + part.length > 600) { part = part.slice(0, Math.max(0, 600 - this.total)).replace(/[^.!?。\n]*$/, ""); this.capped = true; }
+    if (part.trim()) { this.total += part.length; this.say(part); }
+    else if (!done && !this.total && !this.waited && text.includes("🔧")) { this.waited = true; this.say("잠시만요, 확인해 볼게요."); }
+    if (this.capped) this.say("나머지는 화면을 확인해 주세요.");
+  },
+  stop() { try { const ss = window.speechSynthesis; if (ss && (ss.speaking || ss.pending)) ss.cancel(); } catch (_) { } if (S.speaking) S.speakEnd = Date.now(); S.speaking = false; this.capped = true; },
+};
 const cap = t => { const c = document.getElementById("cap"); if (c) c.textContent = t; };
 function stopWake() { S.wakeOn = false; const r = S.rec; S.rec = null; try { r?.stop(); } catch (_) { } }
 const shownApprovals = new Set();
@@ -240,7 +275,7 @@ async function homeView(app, cid) {
     <div class="row" style="padding:8px 14px;border-bottom:1px solid var(--line)"><select id="cv" class="grow">${convs.map(x => `<option value="${x.id}" ${x.id === cid ? "selected" : ""}>${esc(x.title)}${x.project_name ? " · " + esc(x.project_name) : ""}</option>`).join("")}</select>
       <button id="nc" title="새 대화">＋</button><button id="dc" class="bad" title="이 대화 삭제">🗑</button></div>
     <div class="row" style="padding:6px 14px;border-bottom:1px solid var(--line)"><select id="modesel" style="width:auto" title="자비스: Claude Code처럼 직접 찾아보고 실행 / 대화만: 도구 없이 빠른 대화(사용량 적음)"><option value="auto">🤖 자비스(알아서 처리)</option><option value="chat">💬 대화만(가볍게)</option></select>
-      <button id="wake" class="ghost" style="display:none">🎧 음성 대기: 꺼짐</button><button id="tts" class="ghost" style="display:none"></button><select id="hold" title="말을 멈추고 몇 초 뒤에 처리할지" style="width:auto"><option value="1.5">1.5초</option><option value="2.5">2.5초</option><option value="4">4초</option><option value="6">6초</option></select><span id="cap" class="mut grow"></span></div>
+      <button id="talk" class="ghost" style="display:none" title="말로 묻고 소리로 듣는 대화 모드 (항상 듣기 + 답변 읽기)"></button><button id="wake" class="ghost" style="display:none">🎧 음성 대기: 꺼짐</button><button id="tts" class="ghost" style="display:none"></button><select id="hold" title="말을 멈추고 몇 초 뒤에 처리할지" style="width:auto"><option value="1.5">1.5초</option><option value="2.5">2.5초</option><option value="4">4초</option><option value="6">6초</option></select><span id="cap" class="mut grow"></span></div>
     <div class="msgs">${c.messages.map(m => `<div class="m ${m.role} ${m.status === "error" ? "err" : ""}" data-mid="${m.id}" data-raw="${esc(m.content)}">${md(m.content) || (m.status === "streaming" ? "…" : "")}${m.status === "error" && !m.content ? '<div class="mut">⚠ 중단/오류</div>' : ""}</div>`).join("") || `<p class="mut">그냥 말씀하세요. 어떤 프로젝트 얘기인지 제가 알아서 판단하고, 수정이 필요하면 정리해서 작업까지 진행할게요. (예: “G3D_exe에서 로그 저장 기능 추가해줘”)</p>`}</div>
     <div id="atts" class="atts"></div><div class="composer"><button id="clip" title="이미지 첨부 (붙여넣기 Ctrl+V · 끌어놓기도 됨)">📎</button><input type="file" id="filein" accept="image/*" multiple hidden><textarea id="in" rows="1" placeholder="${FINE ? "메시지 (Enter 전송 · Shift+Enter 줄바꿈)" : "메시지"}"></textarea><button id="mic" title="음성 입력" style="display:none">🎤</button><button class="pri" id="send">${streaming ? "■" : "전송"}</button></div></div></section>
     <aside class="side" id="side"></aside></div></main>`;
@@ -250,12 +285,13 @@ async function homeView(app, cid) {
   $("#dc").onclick = () => confirm("이 대화를 삭제할까요? (프로젝트와 작업은 그대로)") && act(async () => { await api("/conversations/" + cid, "DELETE"); location.hash = "#/"; });
   const ms = $("#modesel"); ms.value = localStorage.getItem("jv_mode") === "chat" ? "chat" : "auto"; ms.onchange = () => localStorage.setItem("jv_mode", ms.value);
   const send = () => {
-    if (streaming) return act(() => api(`/conversations/${cid}/stop`, "POST"));
+    if (streaming) { Speaker.stop(); return act(() => api(`/conversations/${cid}/stop`, "POST")); }
     const t = $("#in").value.trim(), att = S.att[cid] || [];
     if (att.some(a => !a.file)) return toast("이미지를 올리는 중이에요. 잠시만요");
     if (!t && !att.length) return;
-    S.draft[cid] = ""; $("#in").value = ""; S.att[cid] = []; paintAtt();
-    act(async () => { await api(`/conversations/${cid}/messages`, "POST", { content: t, mode: ms.value, images: att.map(a => a.file) }); route(); return true; })
+    S.draft[cid] = ""; $("#in").value = ""; S.att[cid] = []; paintAtt(); Speaker.stop();
+    const voice = !!S.viaVoice; S.viaVoice = false;
+    act(async () => { await api(`/conversations/${cid}/messages`, "POST", { content: t, mode: ms.value, images: att.map(a => a.file), voice, speak: ttsOn() }); route(); return true; })
       .then(r => { if (r === undefined && !$("#in")?.value) { S.draft[cid] = t; S.att[cid] = att; if ($("#in")) { $("#in").value = t; paintAtt(); } } });  // 실패 시 복구
   };
   const inp = $("#in");
@@ -276,27 +312,34 @@ async function homeView(app, cid) {
   paintAtt();
   const grow = () => { inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight, 160) + "px"; };
   inp.value = S.draft[cid] || ""; grow();
-  inp.oninput = () => { S.draft[cid] = inp.value; grow(); };
-  if (!streaming && S.queued) { const q = S.queued; S.queued = ""; setTimeout(() => window._jvSend?.(q), 300); }
+  inp.oninput = () => { S.draft[cid] = inp.value; grow(); if (S.speaking) Speaker.stop(); };
+  if (!streaming && S.queued) { const q = S.queued; S.queued = ""; setTimeout(() => window._jvSend?.(q, { voice: true }), 300); }
   if (hadFocus || (FINE && !S.wakeOn)) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (SR) { const mic = $("#mic"); mic.style.display = ""; let rec = null;
     mic.onclick = () => { if (rec) { rec.stop(); return; } rec = new SR(); rec.lang = "ko-KR"; rec.interimResults = true; rec.continuous = false;
       const base = $("#in").value; mic.textContent = "⏺";
-      rec.onresult = e => { $("#in").value = base + [...e.results].map(r => r[0].transcript).join(""); };
+      let heard = ""; rec.maxAlternatives = 3;
+      rec.onresult = e => { heard = [...e.results].map(r => r.isFinal ? pickAlternative(Array.from({ length: r.length }, (_, k) => r[k].transcript), lastAssistant()) : r[0].transcript).join(""); $("#in").value = base + heard; };
       rec.onerror = e => toast("음성 인식 오류: " + e.error + (e.error === "not-allowed" ? " (마이크 권한/보안 연결 필요)" : ""));
-      rec.onend = () => { rec = null; mic.textContent = "🎤"; }; rec.start(); }; }
+      rec.onend = () => { rec = null; mic.textContent = "🎤"; if (heard && $("#in")) { $("#in").value = S.draft[cid] = base + fixSpeech(heard, lastAssistant()); S.viaVoice = true; } }; rec.start(); }; }
   if (window.speechSynthesis) { const tb = $("#tts"); tb.style.display = "";
     const paintT = () => tb.textContent = localStorage.getItem("jv_tts") === "1" ? "🔊 답변 읽기: 켜짐" : "🔈 답변 읽기: 꺼짐"; paintT();
-    tb.onclick = () => { const on = localStorage.getItem("jv_tts") !== "1"; localStorage.setItem("jv_tts", on ? "1" : "0"); if (!on) speechSynthesis.cancel(); paintT(); }; }
+    tb.onclick = () => { const on = localStorage.getItem("jv_tts") !== "1"; localStorage.setItem("jv_tts", on ? "1" : "0"); if (!on) Speaker.stop(); paintT(); S.paintTalk?.(); }; }
   const hs = $("#hold"); hs.value = localStorage.getItem("jv_hold") || "2.5"; hs.onchange = () => localStorage.setItem("jv_hold", hs.value);
-  window._jvSend = t => { if (streaming) { S.queued = (S.queued ? S.queued + " " : "") + t; cap("⏳ 답변이 끝나면 이어서 보낼게요: " + S.queued); return; } const keep = S.draft[cid] || ""; $("#in").value = t; send(); if (keep) { S.draft[cid] = keep; } };
+  window._jvSend = (t, o) => { if (streaming) { S.queued = (S.queued ? S.queued + " " : "") + t; cap("⏳ 답변이 끝나면 이어서 보낼게요: " + S.queued); return; } const keep = S.draft[cid] || ""; $("#in").value = t; S.viaVoice = !!o?.voice; send(); if (keep) { S.draft[cid] = keep; } };
   if (SR) { const wb = $("#wake"); wb.style.display = ""; const LABEL = { off: "🎧 음성 대기: 꺼짐", wake: "🎧 음성 대기: 호출어(“자비스, …”)", all: "🎧 음성 대기: 항상 듣기(호출어 없이)" };
-    const paint = () => wb.textContent = LABEL[S.wakeMode];
+    const paint = () => { wb.textContent = LABEL[S.wakeMode]; S.paintTalk?.(); };
     S.wakeMode = localStorage.getItem("jv_wakemode") || "off"; if (S.wakeMode === "always") S.wakeMode = "all"; paint();
     wb.onclick = () => { S.wakeMode = { off: "wake", wake: "all", all: "off" }[S.wakeMode]; localStorage.setItem("jv_wakemode", S.wakeMode); paint();
       S.wakeOn = S.wakeMode !== "off"; S.wakeOn ? startWake(SR) : stopWake(); };
-    if (S.wakeMode !== "off") { S.wakeOn = true; startWake(SR); } }
+    if (S.wakeMode !== "off") { S.wakeOn = true; startWake(SR); }
+    if (window.speechSynthesis) { const kb = $("#talk"); kb.style.display = "";   // 대화 모드 = 항상 듣기 + 답변 읽기
+      const on = () => S.wakeMode === "all" && ttsOn();
+      S.paintTalk = () => { const b = $("#talk"); if (b) { b.textContent = on() ? "🗣 대화 모드: 켜짐" : "🗣 대화 모드"; b.classList.toggle("on", on()); } }; S.paintTalk();
+      kb.onclick = () => { const to = !on(); S.wakeMode = to ? "all" : "off"; localStorage.setItem("jv_wakemode", S.wakeMode); localStorage.setItem("jv_tts", to ? "1" : "0");
+        S.wakeOn = to; paint(); $("#tts").textContent = to ? "🔊 답변 읽기: 켜짐" : "🔈 답변 읽기: 꺼짐";
+        if (to) { startWake(SR); Speaker.mid = null; Speaker.capped = false; Speaker.say("네, 말씀하세요."); } else { stopWake(); Speaker.stop(); cap(""); } }; } }
   $("#send").onclick = send;
   inp.onkeydown = e => {
     if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;  // 한글 조합 중 Enter 는 무시(글자 잘림 방지)

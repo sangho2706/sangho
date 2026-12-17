@@ -852,3 +852,35 @@ def test_assistant_decide_tool(tmp_path):
     assert "위험" in run("Bash", {"command": "format c:"}, yes, [proj])                             # 위험 명령은 승인과 무관하게 차단
     assert run("AskUserQuestion", {}, yes, [proj]) is not None
     assert label("Read", {"file_path": "C:/x.png"}) == "Read: C:/x.png"
+
+
+def test_voice_js():
+    """음성 보정(번호 오인식·물음표)과 읽어 주기 문장 추출은 node 로 검사한다."""
+    import shutil
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node 없음")
+    r = subprocess.run([node, str(Path(__file__).parent / "voice_test.js")], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_voice_and_speak_hints_reach_the_agent(tmp_path, monkeypatch):
+    monkeypatch.setattr("jarvis.config.HOME", tmp_path / "home")
+    seen = []
+
+    class Capture:
+        async def stream(self, model, prompt, cwd, ask, *, context="", tools=None, protect=None):
+            seen.append(context)
+            yield "네"
+
+    app = create_app(db_path=tmp_path / "t.db", chat=FakeChat(), agent=FakeAgent(), assistant=Capture(), token="tok")
+    with TestClient(app, headers={"Authorization": "Bearer tok"}) as c:
+        cid = c.post("/api/conversations").json()["id"]
+        for body in ({"content": "일본", "voice": True, "speak": True}, {"content": "안녕"}):
+            c.post(f"/api/conversations/{cid}/messages", json=body)
+            for _ in range(50):
+                if c.get(f"/api/conversations/{cid}").json()["messages"][-1]["status"] == "done":
+                    break
+                time.sleep(0.1)
+    assert "[음성 입력]" in seen[0] and "[대화 모드]" in seen[0]
+    assert "[음성 입력]" not in seen[1] and "[대화 모드]" not in seen[1]

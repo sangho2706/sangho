@@ -1,4 +1,5 @@
 """PC 앱: 서버를 백그라운드로 띄우고 전용 창(pywebview)으로 연다. pywebview가 없으면 브라우저로 연다."""
+import os
 import threading
 import time
 import webbrowser
@@ -26,6 +27,11 @@ def main():
     url = f"http://127.0.0.1:{PORT}/"
     try:
         import webview  # pip install pywebview
+        # 대화 모드에서 클릭 없이도 답변을 소리로 읽을 수 있게(WebView2 자동 재생 허용)
+        flag = "--autoplay-policy=no-user-gesture-required"
+        cur = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
+        if flag not in cur:
+            os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (cur + " " + flag).strip()
         webview.create_window("Jarvis", url, width=1100, height=800)
         webview.start()
     except ImportError:

@@ -1,5 +1,5 @@
-const CACHE = "jarvis-v1";
-const SHELL = ["/", "/style.css", "/app.js", "/manifest.json", "/icon.svg"];
+const CACHE = "jarvis-v2";
+const SHELL = ["/", "/style.css", "/app.js", "/voice.js", "/manifest.json", "/icon.svg"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener("fetch", e => {

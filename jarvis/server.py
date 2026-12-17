@@ -284,6 +284,8 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
         content: str = ""
         images: list[str] = []  # /api/uploads 로 올린 파일 이름
         mode: str = "auto"  # auto(=pc)=자비스 에이전트(도구 사용) / chat=도구 없는 가벼운 대화
+        voice: bool = False  # 음성 인식으로 들어온 말(오인식 보정 필요)
+        speak: bool = False  # 답을 소리로 읽어 줌(대화 모드) → 말하듯 짧게
 
     async def overview_ctx():
         ps = db.q("SELECT * FROM projects ORDER BY id DESC")
@@ -515,12 +517,19 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
                    "required": ["task_id", "action"]}, task_action),
         ]
 
-    async def run_chat(cid, mid, pid, model, mode="auto"):
+    VOICE_HINT = ("\n\n[음성 입력] 사용자의 방금 메시지는 음성 인식 결과입니다. 억양(물음표) 정보가 없고, 비슷한 발음으로 잘못 적혔을 수 있습니다"
+                  "(예: '일번'→'일본', '이 번'→'이번', 영어·이름·숫자 오인식). 글자 그대로 받아들이지 말고 직전 대화 맥락에 가장 맞는 뜻으로 해석하세요. "
+                  "직전에 번호 붙은 항목을 제시했다면 번호 선택으로, 문맥상 질문이면 질문으로 받아들이세요. 해석이 크게 갈릴 때만 짧게 확인하세요.")
+    SPEAK_HINT = ("\n\n[대화 모드] 이 답변은 소리로 읽힙니다. 마주 보고 말하듯 자연스러운 구어체로, 먼저 핵심을 1~3문장으로 말하세요. "
+                  "말하는 부분에는 목록·표·코드·경로·기호·이모지를 쓰지 않습니다. 화면으로만 보여 줄 자세한 내용(코드, 경로, 긴 목록)이 꼭 필요할 때만 "
+                  "그 뒤에 '---' 한 줄을 넣고 그 아래에 적으세요(그 아래는 읽지 않습니다). 잡담이나 가벼운 질문에는 사람처럼 편하게 대화하세요.")
+
+    async def run_chat(cid, mid, pid, model, mode="auto", voice=False, speak=False):
         buf, last = "", time.time()
         try:
             pick = await infer_project(cid, model)  # 오른쪽 'Claude 추측 프로젝트' 표시 + 작업 폴더 결정(가벼운 모델)
             pid = pick["project_id"]
-            ctx = await build_ctx(pid)
+            ctx = await build_ctx(pid) + (VOICE_HINT if voice else "") + (SPEAK_HINT if speak else "")
             try:
                 from . import sessions
                 ov = await asyncio.to_thread(sessions.overview, 25)
@@ -575,7 +584,7 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
                "merged": f"🎉 작업 #{t['id']} '{t['title']}' 이(가) 프로젝트에 반영(병합)됐어요.",
                "failed": f"⚠ 작업 #{t['id']} '{t['title']}' 이(가) 실패했어요: {(t.get('error') or '')[:150]}"}[t["status"]]
         mid = db.x("INSERT INTO messages(conv_id,role,content,status,created) VALUES(?,?,?,?,?)", (t["conv_id"], "assistant", txt, "done", db.now()))
-        bus.publish({"type": "chat.done", "conv_id": t["conv_id"], "msg_id": mid})
+        bus.publish({"type": "chat.done", "conv_id": t["conv_id"], "msg_id": mid, "text": txt})
 
     def restart_when_idle(delay=3.0):
         loop = asyncio.get_event_loop()
@@ -604,7 +613,7 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
                 txt = f"⚠ Jarvis 앱 반영 실패: {e}"
         if t.get("conv_id"):
             mid = db.x("INSERT INTO messages(conv_id,role,content,status,created) VALUES(?,?,?,?,?)", (t["conv_id"], "assistant", txt, "done", db.now()))
-            bus.publish({"type": "chat.done", "conv_id": t["conv_id"], "msg_id": mid})
+            bus.publish({"type": "chat.done", "conv_id": t["conv_id"], "msg_id": mid, "text": txt})
 
     orch.on_status = on_status
 
@@ -629,7 +638,7 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
         mid = db.x("INSERT INTO messages(conv_id,role,content,status,created) VALUES(?,?,?,?,?)",
                    (cid, "assistant", "", "streaming", now))
         model = db.settings()["chat_model"]
-        streaming[cid] = asyncio.create_task(run_chat(cid, mid, c["project_id"], model, mode))
+        streaming[cid] = asyncio.create_task(run_chat(cid, mid, c["project_id"], model, mode, m.voice, m.speak))
         return {"user_id": uid, "assistant_id": mid}
 
     # ---------------- 이미지 첨부(붙여넣기/끌어놓기/사진 선택)
