@@ -61,7 +61,7 @@ function speakable(text) {
   return t.replace(/```[\s\S]*?(```|$)/g, " ").replace(/^.*🔧.*$/gm, " ").replace(/\[첨부 이미지:[^\]]*\]/g, " ")
     .replace(/`([^`]*)`/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/https?:\/\/\S+/g, " 링크 ")
     .replace(/[A-Za-z]:\\[^\s]+|(?:\/[\w.\-]+){3,}/g, " 해당 경로 ")
-    .replace(/\*+|~~+|__+/g, "").replace(/[#>|]+/g, " ").replace(/^\s*[-•]\s+/gm, "").replace(/^(\s*)(\d{1,2})[.)]\s+/gm, "$1$2번, ").replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, " ").replace(/[ \t]+/g, " ");
+    .replace(/#(\d+)/g, "$1번").replace(/\*+|~~+|__+/g, "").replace(/[#>|]+/g, " ").replace(/^\s*[-•]\s+/gm, "").replace(/^(\s*)(\d{1,2})[.)]\s+/gm, "$1$2번, ").replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, " ").replace(/[ \t]+/g, " ");
 }
 
 // 스트리밍 중 이미 읽은 위치(pos) 뒤에서 '끝난 문장'까지만 잘라 준다. done 이면 나머지 전부.

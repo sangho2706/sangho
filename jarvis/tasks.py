@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 
 from . import gitops
@@ -256,6 +257,20 @@ class Orchestrator:
             self._set(tid, status="failed", error=str(e)[:500])
             self.log(tid, "error", str(e)[:500])
 
+    async def _baseline(self, t, proj, test_cmd) -> tuple[bool, str]:
+        """작업을 시작하기 전 상태(base_commit)에서 검증 명령을 돌려 본다."""
+        tmp = Path(t["worktree"]).with_name(f"task-{t['id']}-base")
+        try:
+            await gitops.git(proj["path"], "worktree", "prune", check=False)
+            await gitops.git(proj["path"], "worktree", "add", "--detach", str(tmp), t["base_commit"])
+            gitops.link_deps(proj["path"], tmp)
+            return await _run_test(test_cmd, tmp)
+        except Exception as e:  # noqa: BLE001 — 확인을 못 하면 '원래는 통과'로 보고 평소대로 진행
+            self.log(t["id"], "warn", f"작업 전 상태 검증을 확인하지 못함: {str(e)[:200]}")
+            return True, ""
+        finally:
+            await gitops.remove_worktree(proj["path"], tmp, "", delete_branch=False)
+
     async def _acquire(self, tid, proj):
         lock = self._lock(proj["id"])
         if lock.locked():
@@ -284,6 +299,7 @@ class Orchestrator:
             prompt = f"{self._prefix(t, proj)}{plan}\n\n[지시]\n{instruction}\n\n끝나면 변경 내용·검증 결과·확인이 필요한 점을 요약 보고하세요."
             cost = t["cost"]
             res = AgentResult()
+            base = None  # 작업 전 상태에서의 검증 결과(검증이 실패했을 때만 확인)
             for rnd in range(s["fix_rounds"] + 1):
                 self.log(tid, "info", "구현 중 …" if rnd == 0 else f"검증 실패 수정 라운드 {rnd}/{s['fix_rounds']} …")
                 res = await self.agent.run(cwd=wt, model=t["model"], effort=t["effort"], prompt=prompt, mode="exec",
@@ -303,8 +319,27 @@ class Orchestrator:
                 self.log(tid, "info" if ok else "warn", f"검증 {'통과' if ok else '실패'}: {test_cmd}")
                 if ok:
                     break
+                # 이 작업 때문에 깨진 것인지, 원래부터 실패하던 것인지 구분한다(원래 실패는 이 작업이 손대면 안 됨)
+                if base is None:
+                    base = await self._baseline(t, proj, test_cmd)
+                old, now = failures(base[1]), failures(out)
+                if not base[0] and old and now and now <= old:
+                    names = ", ".join(sorted(now)[:8])
+                    self._set(tid, test_result=f"기존 실패만 남음: {test_cmd}\n작업 전부터 실패하던 테스트 {len(now)}개({names})만 실패하고, "
+                                               f"이 작업으로 새로 깨진 것은 없습니다. (이 테스트들은 작업 범위가 아니라 고치지 않았습니다)\n{out[-3500:]}")
+                    self.log(tid, "warn", f"작업 전부터 실패하던 테스트만 남음: {names}")
+                    break
                 self._set(tid, status="executing")
-                prompt = f"검증 명령 `{test_cmd}` 이 실패했습니다. 원인을 찾아 범위 안에서 수정하세요.\n\n출력:\n{out[-4000:]}"
+                pre = ""
+                if not base[0]:
+                    pre = ("\n\n[주의] 이 검증 명령은 작업을 시작하기 전에도 실패하고 있었습니다"
+                           + (f" (원래 실패: {', '.join(sorted(old)[:12])})" if old else "") + ". 원래부터 실패하던 것은 이 작업의 범위가 아니므로 "
+                           "고치지 말고, 이 작업 때문에 새로 생긴 실패만 고치세요. 새로 생긴 실패가 없으면 아무것도 바꾸지 말고 그렇게 보고하세요."
+                           f"\n\n작업 전 출력:\n{base[1][-1500:]}")
+                prompt = (f"{self._prefix(t, proj)}{plan}\n\n[지시]\n위 명세대로 구현한 뒤 검증 명령 `{test_cmd}` 이 실패했습니다. 원인을 찾아 "
+                          "명세의 범위 안에서만 수정하세요. 범위 밖의 코드나 '하지 말 것'에 적힌 부분을 고쳐서 통과시키지 마세요. "
+                          "범위 안에서 해결할 수 없으면 고치지 말고 이유를 보고하세요." + pre + f"\n\n검증 출력:\n{out[-4000:]}"
+                          "\n\n끝나면 변경 내용·검증 결과·확인이 필요한 점을 요약 보고하세요.")
             summary = res.text or "(에이전트 요약 없음)"
             if res.denied:
                 summary += "\n\n[차단된 시도]\n" + "\n".join(res.denied[:10])
@@ -323,6 +358,24 @@ class Orchestrator:
         except Exception as e:  # noqa: BLE001
             self._set(tid, status="failed", error=str(e)[:500])
             self.log(tid, "error", str(e)[:500])
+
+
+FAIL_PATTERNS = [re.compile(p, re.M) for p in (
+    r"^(?:FAILED|ERROR)\s+(\S+)",                 # pytest
+    r"^(?:FAIL|ERROR):\s+(\S+(?:\s+\(\S+\))?)",   # unittest
+    r"^--- FAIL:\s+(\S+)",                        # go test
+    r"^test (\S+) \.\.\. FAILED",                 # cargo test
+    r"^\s*(?:✕|×|✗)\s+(.+?)(?:\s+\(\d+\s*m?s\))?\s*$",  # jest / vitest / mocha
+    r"^\s*(?:Failed|실패)\s+(\S+)\s+\[",          # dotnet test
+)]
+
+
+def failures(out: str) -> set[str]:
+    """테스트 출력에서 실패한 테스트 이름들(프레임워크별 흔한 형식). 못 알아보면 빈 집합."""
+    found: set[str] = set()
+    for p in FAIL_PATTERNS:
+        found.update(m.strip() for m in p.findall(out or ""))
+    return found
 
 
 def localize(spec: dict, project_path: str) -> dict:

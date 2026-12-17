@@ -1001,3 +1001,44 @@ def test_peer_url_and_discovery():
     assert asyncio.run(go(None)) == []                               # 자기 자신은 목록에서 뺀다
     res = asyncio.run(go("another-pc"))                              # 다른 PC에서 찾는 경우
     assert len(res) == 1 and res[0]["url"] == "http://127.0.0.1:9123"
+
+
+@pytest.mark.parametrize("new_break", [False, True])
+def test_preexisting_test_failures_are_not_the_tasks_job(tmp_path, monkeypatch, new_break):
+    """원래부터 실패하던 테스트는 이 작업이 고칠 대상이 아니다: 그것만 남으면 수정 라운드 없이 검토로,
+    새로 깨진 게 있으면 명세(범위)를 다시 알려 주고 '원래 실패'는 건드리지 말라고 지시한다."""
+    monkeypatch.setattr("jarvis.config.HOME", tmp_path / "home")
+    monkeypatch.setattr("jarvis.tasks.HOME", tmp_path / "home")
+    proj = tmp_path / "proj"; proj.mkdir()
+    (proj / "check.py").write_text(
+        "import os, sys\nprint('FAILED test_old.py::test_refund - AssertionError')\n"
+        + ("if os.path.exists('hello.txt'): print('FAILED test_new.py::test_hello - boom')\n" if new_break else "") + "sys.exit(1)\n")
+    run = lambda *a: subprocess.run(a, cwd=proj, check=True, capture_output=True)  # noqa: E731
+    run("git", "init", "-b", "main"); run("git", "add", "-A"); run("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "init")
+    prompts = []
+
+    class Agent(FakeAgent):
+        async def run(self, **k):
+            if k["mode"] == "exec":
+                prompts.append(k["prompt"])
+            return await super().run(**k)
+
+    app = create_app(db_path=tmp_path / "t.db", chat=FakeChat(), agent=Agent(), token="tok", assistant=FakeAssistant())
+    with TestClient(app, headers={"Authorization": "Bearer tok"}) as c:
+        p = c.post("/api/projects", json={"name": "P", "path": str(proj)}).json()
+        conv = c.post("/api/conversations").json()
+        spec = {"title": "인사 파일", "goal": "hello.txt 추가", "out_of_scope": ["환불 계산 수정"], "test_command": f'"{sys.executable}" check.py'}
+        t = c.post("/api/tasks", json={"project_id": p["id"], "conv_id": conv["id"], "spec": spec, "require_plan": False}).json()
+        t = wait(c, t["id"], "review")
+        note = c.get(f"/api/conversations/{conv['id']}").json()["messages"][-1]["content"]
+        if not new_break:
+            assert t["test_result"].startswith("기존 실패만 남음") and "test_old.py::test_refund" in t["test_result"]
+            assert len(prompts) == 1                                  # 고치려고 다시 돌지 않는다
+            assert "원래부터 실패하던 테스트" in note
+        else:
+            assert t["test_result"].startswith("실패") and len(prompts) == 3
+            for fix in prompts[1:]:
+                assert "[승인된 작업 명세]" in fix and "환불 계산 수정" in fix    # 수정 라운드에도 범위를 다시 알려 준다
+                assert "원래 실패: test_old.py::test_refund" in fix and "범위 밖" in fix
+            assert "검증이 실패" in note
+        assert not list((tmp_path / "home" / "worktrees").rglob("task-*-base"))   # 확인용 임시 폴더는 치운다

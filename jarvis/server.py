@@ -657,8 +657,15 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
         """작업 상태가 사람의 확인이 필요하거나 끝났을 때, 시작한 대화에 알림 메시지를 남긴다."""
         if not t.get("conv_id") or not db.one("SELECT id FROM conversations WHERE id=?", (t["conv_id"],)):
             return
+        if t["status"] == "merged" and t["conv_id"] in streaming:
+            return  # 이 대화에서 방금 병합을 시킨 것이라 Jarvis의 답이 곧 알려 줌(같은 말을 두 번 하지 않게)
+        tr = t.get("test_result") or ""
+        review = (f"⚠ 작업 #{t['id']} '{t['title']}' 구현은 끝났지만 검증이 실패했어요. 내용을 확인해 주세요." if tr.startswith("실패") else
+                  f"✅ 작업 #{t['id']} '{t['title']}' 구현이 끝났어요. 다만 이 작업과 상관없이 원래부터 실패하던 테스트가 있어요. 확인하고 병합해 주세요."
+                  if tr.startswith("기존 실패만") else
+                  f"✅ 작업 #{t['id']} '{t['title']}' 구현이 끝났어요. 변경 내용을 확인하고 병합해 주세요.")
         txt = {"plan_review": f"📝 작업 #{t['id']} '{t['title']}' 계획이 나왔어요. 확인하고 승인해 주세요.",
-               "review": f"✅ 작업 #{t['id']} '{t['title']}' 구현이 끝났어요. 변경 내용을 확인하고 병합해 주세요.",
+               "review": review,
                "merged": f"🎉 작업 #{t['id']} '{t['title']}' 이(가) 프로젝트에 반영(병합)됐어요.",
                "failed": f"⚠ 작업 #{t['id']} '{t['title']}' 이(가) 실패했어요: {(t.get('error') or '')[:150]}"}[t["status"]]
         mid = db.x("INSERT INTO messages(conv_id,role,content,status,created) VALUES(?,?,?,?,?)", (t["conv_id"], "assistant", txt, "done", db.now()))
