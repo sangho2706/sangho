@@ -41,6 +41,7 @@ SYSTEM = """당신은 사용자의 PC에서 돌아가는 개인 비서 'Jarvis'�
   사용자가 거부하면 대안을 제시하거나 멈춥니다. 위험한 시스템 명령은 차단됩니다.
 
 [기타]
+- 메시지의 '[첨부 이미지: 경로]' 는 사용자가 붙여넣은 이미지입니다. 반드시 Read 도구로 그 파일을 열어 보고 내용을 바탕으로 답하세요.
 - 입력은 음성 인식 결과일 수 있어 오타·끊김이 있습니다. 문맥으로 보정하세요. 명백히 당신에게 한 말이 아닌 잡담·주변 소리면
   '(명령이 아닌 것 같아 무시했어요)' 한 줄만 답하세요.
 - Jarvis 앱 자체(이 채팅 화면, 음성, 버튼, 기능 등)를 고쳐 달라는 요청도 당신이 직접 처리합니다. "못 한다/개발자에게 전달하라"고 하지 마세요.
@@ -62,7 +63,8 @@ def label(tool: str, inp: dict) -> str:
         n = tool.removeprefix("mcp__jarvis__")
         arg = inp.get("path") or inp.get("title") or inp.get("task_id") or inp.get("project_id") or ""
         return f"Jarvis·{n} {arg}".strip()
-    return f"{tool}: {summarize(tool, inp)[:160]}"
+    s = summarize(tool, inp)
+    return (s if s.startswith(tool + ":") else f"{tool}: {s}")[:180]
 
 
 class Assistant:
@@ -113,7 +115,7 @@ class Assistant:
             mcp_servers={"jarvis": create_sdk_mcp_server("jarvis", tools=[wrap(t) for t in tools])} if tools else {},
             disallowed_tools=["ExitPlanMode", "EnterPlanMode"], env={"ENABLE_TOOL_SEARCH": "false"},  # Jarvis 도구를 바로 쓰게
             system_prompt={"type": "preset", "preset": "claude_code", "append": system})
-        got_text, final = False, ""
+        got_text, final, said = False, "", False
         async with ClaudeSDKClient(options=opts) as client:
             await client.query(prompt)
             async for m in client.receive_response():
@@ -121,13 +123,14 @@ class Assistant:
                     ev = m.event or {}
                     d = ev.get("delta") or {}
                     if ev.get("type") == "content_block_delta" and d.get("type") == "text_delta":
-                        got_text = True
+                        got_text = said = True
                         yield d.get("text", "")
                 elif isinstance(m, AssistantMessage):
                     final = "".join(b.text for b in m.content if isinstance(b, TextBlock))
                     for b in m.content:
                         if isinstance(b, ToolUseBlock) and b.name not in ("TodoWrite", "ToolSearch"):
-                            yield f"\n\n`🔧 {label(b.name, b.input)}`\n\n"
+                            yield ("\n\n" if said else "") + f"`🔧 {label(b.name, b.input)}`\n\n"
+                            said = True
                 elif isinstance(m, ResultMessage) and m.is_error:
                     raise RuntimeError(m.result or "Claude 오류")
         if not got_text and final:

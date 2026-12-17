@@ -1,7 +1,16 @@
 "use strict";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const S = { token: localStorage.getItem("jv_token") || "", state: null, es: null, online: false, chatStream: {}, draft: {} };
+const S = { token: localStorage.getItem("jv_token") || "", state: null, es: null, online: false, chatStream: {}, draft: {}, att: {} };
+// 큰 사진은 가로세로 2000px 이하로 줄여 올린다(전송 시간·사용량 절약). 작은 스크린샷은 그대로.
+function shrink(file) {
+  return new Promise((ok, bad) => { const rd = new FileReader(); rd.onerror = () => bad(new Error("파일을 읽지 못했어요"));
+    rd.onload = () => { const url = rd.result; if (file.size < 1.5e6 || file.type === "image/gif") return ok(url);
+      const im = new Image(); im.onerror = () => ok(url); im.onload = () => { const k = Math.min(1, 2000 / Math.max(im.width, im.height));
+        const cv = document.createElement("canvas"); cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k);
+        cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height); ok(cv.toDataURL("image/jpeg", 0.88)); }; im.src = url; };
+    rd.readAsDataURL(file); });
+}
 const FINE = matchMedia("(pointer: fine)").matches;  // PC(마우스): Enter 전송 / 휴대폰: 전송 버튼
 const STATUS = {
   queued: ["대기", "run"], planning: ["계획 수립 중", "run"], plan_review: ["계획 승인 대기", "warn"], executing: ["구현 중", "run"],
@@ -28,6 +37,8 @@ const fmt = ts => new Date(ts * 1000).toLocaleString("ko-KR", { month: "numeric"
 function md(src) {
   const blocks = []; let s = esc(src).replace(/```(\w*)\n?([\s\S]*?)```/g, (_, l, c) => { blocks.push(`<pre><code>${c}</code></pre>`); return `\u0000${blocks.length - 1}\u0000`; });
   s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
+  s = s.replace(/\n*\[첨부 이미지: [^\]\n]*?([0-9a-f]{16}\.(?:png|jpg|gif|webp|bmp))\]/g, (_, f) =>
+    `<a href="/api/uploads/${f}?token=${encodeURIComponent(S.token)}" target="_blank"><img class="att" src="/api/uploads/${f}?token=${encodeURIComponent(S.token)}" loading="lazy"></a>`);
   s = s.replace(/작업 #(\d+)/g, '<a href="#/t/$1" style="color:var(--acc)">작업 #$1</a>');
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => blocks[i]);
 }
@@ -231,7 +242,7 @@ async function homeView(app, cid) {
     <div class="row" style="padding:6px 14px;border-bottom:1px solid var(--line)"><select id="modesel" style="width:auto" title="자비스: Claude Code처럼 직접 찾아보고 실행 / 대화만: 도구 없이 빠른 대화(사용량 적음)"><option value="auto">🤖 자비스(알아서 처리)</option><option value="chat">💬 대화만(가볍게)</option></select>
       <button id="wake" class="ghost" style="display:none">🎧 음성 대기: 꺼짐</button><button id="tts" class="ghost" style="display:none"></button><select id="hold" title="말을 멈추고 몇 초 뒤에 처리할지" style="width:auto"><option value="1.5">1.5초</option><option value="2.5">2.5초</option><option value="4">4초</option><option value="6">6초</option></select><span id="cap" class="mut grow"></span></div>
     <div class="msgs">${c.messages.map(m => `<div class="m ${m.role} ${m.status === "error" ? "err" : ""}" data-mid="${m.id}" data-raw="${esc(m.content)}">${md(m.content) || (m.status === "streaming" ? "…" : "")}${m.status === "error" && !m.content ? '<div class="mut">⚠ 중단/오류</div>' : ""}</div>`).join("") || `<p class="mut">그냥 말씀하세요. 어떤 프로젝트 얘기인지 제가 알아서 판단하고, 수정이 필요하면 정리해서 작업까지 진행할게요. (예: “G3D_exe에서 로그 저장 기능 추가해줘”)</p>`}</div>
-    <div class="composer"><textarea id="in" rows="1" placeholder="${FINE ? "메시지 (Enter 전송 · Shift+Enter 줄바꿈)" : "메시지"}"></textarea><button id="mic" title="음성 입력" style="display:none">🎤</button><button class="pri" id="send">${streaming ? "■" : "전송"}</button></div></div></section>
+    <div id="atts" class="atts"></div><div class="composer"><button id="clip" title="이미지 첨부 (붙여넣기 Ctrl+V · 끌어놓기도 됨)">📎</button><input type="file" id="filein" accept="image/*" multiple hidden><textarea id="in" rows="1" placeholder="${FINE ? "메시지 (Enter 전송 · Shift+Enter 줄바꿈)" : "메시지"}"></textarea><button id="mic" title="음성 입력" style="display:none">🎤</button><button class="pri" id="send">${streaming ? "■" : "전송"}</button></div></div></section>
     <aside class="side" id="side"></aside></div></main>`;
   bindCfg(); renderSide(); scrollMsgs();
   $("#cv").onchange = e => location.hash = `#/c/${e.target.value}`;
@@ -240,12 +251,29 @@ async function homeView(app, cid) {
   const ms = $("#modesel"); ms.value = localStorage.getItem("jv_mode") === "chat" ? "chat" : "auto"; ms.onchange = () => localStorage.setItem("jv_mode", ms.value);
   const send = () => {
     if (streaming) return act(() => api(`/conversations/${cid}/stop`, "POST"));
-    const t = $("#in").value.trim(); if (!t) return;
-    S.draft[cid] = ""; $("#in").value = "";
-    act(async () => { await api(`/conversations/${cid}/messages`, "POST", { content: t, mode: ms.value }); route(); return true; })
-      .then(r => { if (r === undefined && !$("#in")?.value) { S.draft[cid] = t; if ($("#in")) $("#in").value = t; } });  // 실패 시 글 복구
+    const t = $("#in").value.trim(), att = S.att[cid] || [];
+    if (att.some(a => !a.file)) return toast("이미지를 올리는 중이에요. 잠시만요");
+    if (!t && !att.length) return;
+    S.draft[cid] = ""; $("#in").value = ""; S.att[cid] = []; paintAtt();
+    act(async () => { await api(`/conversations/${cid}/messages`, "POST", { content: t, mode: ms.value, images: att.map(a => a.file) }); route(); return true; })
+      .then(r => { if (r === undefined && !$("#in")?.value) { S.draft[cid] = t; S.att[cid] = att; if ($("#in")) { $("#in").value = t; paintAtt(); } } });  // 실패 시 복구
   };
   const inp = $("#in");
+  // 이미지 첨부: 붙여넣기 / 끌어놓기 / 📎(휴대폰은 사진·카메라)
+  const paintAtt = () => { const box = $("#atts"); if (!box) return; const l = S.att[cid] || [];
+    box.innerHTML = l.map((a, i) => `<div class="att-item"><img src="${a.preview}"><button class="ghost xs" data-rm="${i}" title="빼기">✕</button>${a.file ? "" : '<span class="att-wait">올리는 중…</span>'}</div>`).join("");
+    box.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { l.splice(+b.dataset.rm, 1); paintAtt(); }); };
+  const addFiles = files => { for (const f of files) { if (!f.type.startsWith("image/")) continue;
+    const a = { preview: URL.createObjectURL(f), file: "" }; (S.att[cid] = S.att[cid] || []).push(a); paintAtt();
+    shrink(f).then(data => api("/uploads", "POST", { name: f.name, data })).then(r => { a.file = r.file; paintAtt(); })
+      .catch(e => { toast("⚠ 이미지 첨부 실패: " + e.message); S.att[cid] = (S.att[cid] || []).filter(x => x !== a); paintAtt(); }); } };
+  inp.addEventListener("paste", e => { const fs = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith("image/")); if (fs.length) { e.preventDefault(); addFiles(fs); } });
+  const col = $(".chatcol");
+  col.addEventListener("dragover", e => { if ([...(e.dataTransfer?.items || [])].some(i => i.kind === "file")) { e.preventDefault(); col.classList.add("drop"); } });
+  col.addEventListener("dragleave", e => { if (e.target === col || !col.contains(e.relatedTarget)) col.classList.remove("drop"); });
+  col.addEventListener("drop", e => { col.classList.remove("drop"); if (e.dataTransfer?.files?.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } });
+  $("#clip").onclick = () => $("#filein").click(); $("#filein").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
+  paintAtt();
   const grow = () => { inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight, 160) + "px"; };
   inp.value = S.draft[cid] || ""; grow();
   inp.oninput = () => { S.draft[cid] = inp.value; grow(); };

@@ -28,8 +28,14 @@ from .tasks import Orchestrator
 WEB = Path(__file__).parent / "web"
 
 
+UPLOAD_NAME = re.compile(r"[0-9a-f]{16}\.(png|jpg|gif|webp|bmp)")
+IMG_SIGS = [(b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF87a", "gif"), (b"GIF89a", "gif"), (b"RIFF", "webp"), (b"BM", "bmp")]
+
+
 def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assistant=None) -> FastAPI:
     app = FastAPI(title="Jarvis")
+    from . import config as _cfg
+    UPLOADS = _cfg.HOME / "uploads"  # 첨부 이미지 저장 폴더
     db = DB(db_path or HOME / "jarvis.db")
     bus = Bus()
     chat = chat or default_chat()
@@ -275,7 +281,8 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
         return c
 
     class Msg(BaseModel):
-        content: str
+        content: str = ""
+        images: list[str] = []  # /api/uploads 로 올린 파일 이름
         mode: str = "auto"  # auto(=pc)=자비스 에이전트(도구 사용) / chat=도구 없는 가벼운 대화
 
     async def overview_ctx():
@@ -607,17 +614,53 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
             raise HTTPException(404, "대화 없음")
         if cid in streaming:
             raise HTTPException(409, "아직 답변 중입니다.")
-        if not m.content.strip():
+        imgs = [UPLOADS / n for n in m.images if UPLOAD_NAME.fullmatch(n) and (UPLOADS / n).is_file()]
+        if not m.content.strip() and not imgs:
             raise HTTPException(400, "내용이 없습니다.")
+        content = (m.content.strip() or "(이미지)") + "".join(f"\n\n[첨부 이미지: {p}]" for p in imgs)
+        mode = m.mode if m.mode in ("auto", "chat", "pc") else "auto"
+        if imgs and mode == "chat":
+            mode = "auto"  # 이미지를 보려면 도구(Read)가 필요
         now = db.now()
-        uid = db.x("INSERT INTO messages(conv_id,role,content,created) VALUES(?,?,?,?)", (cid, "user", m.content, now))
+        uid = db.x("INSERT INTO messages(conv_id,role,content,created) VALUES(?,?,?,?)", (cid, "user", content, now))
         if c["title"] == "새 대화":
-            db.update("conversations", cid, title=m.content.strip().replace("\n", " ")[:40])
+            db.update("conversations", cid, title=(m.content.strip() or "이미지").replace("\n", " ")[:40])
         mid = db.x("INSERT INTO messages(conv_id,role,content,status,created) VALUES(?,?,?,?,?)",
                    (cid, "assistant", "", "streaming", now))
         model = db.settings()["chat_model"]
-        streaming[cid] = asyncio.create_task(run_chat(cid, mid, c["project_id"], model, m.mode if m.mode in ("auto", "chat", "pc") else "auto"))
+        streaming[cid] = asyncio.create_task(run_chat(cid, mid, c["project_id"], model, mode))
         return {"user_id": uid, "assistant_id": mid}
+
+    # ---------------- 이미지 첨부(붙여넣기/끌어놓기/사진 선택)
+    class Upload(BaseModel):
+        name: str = ""
+        data: str  # base64 또는 data URL
+
+    @app.post("/api/uploads", dependencies=[api])
+    async def upload(u: Upload):
+        import base64
+        raw = u.data.split(",", 1)[1] if u.data.startswith("data:") else u.data
+        try:
+            b = base64.b64decode(raw, validate=False)
+        except ValueError:
+            raise HTTPException(400, "이미지 데이터를 읽지 못했습니다.")
+        if len(b) > 20 * 1024 * 1024:
+            raise HTTPException(400, "이미지가 너무 큽니다(20MB 이하).")
+        ext = next((e for sig, e in IMG_SIGS if b.startswith(sig)), None)
+        if ext == "webp" and b[8:12] != b"WEBP":
+            ext = None
+        if not ext:
+            raise HTTPException(400, "이미지 파일(PNG/JPG/GIF/WEBP/BMP)만 첨부할 수 있습니다.")
+        UPLOADS.mkdir(parents=True, exist_ok=True)
+        name = f"{secrets.token_hex(8)}.{ext}"
+        (UPLOADS / name).write_bytes(b)
+        return {"file": name, "path": str(UPLOADS / name), "size": len(b)}
+
+    @app.get("/api/uploads/{name}", dependencies=[api])
+    async def get_upload(name: str):
+        if not UPLOAD_NAME.fullmatch(name) or not (UPLOADS / name).is_file():
+            raise HTTPException(404, "없음")
+        return FileResponse(UPLOADS / name, headers={"Cache-Control": "private, max-age=86400"})
 
     @app.get("/api/approvals", dependencies=[api])
     async def pending_approvals():

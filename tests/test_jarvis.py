@@ -777,3 +777,24 @@ def test_self_project_merge_deploys_and_restarts(tmp_path, monkeypatch):
         msgs = c.get(f"/api/conversations/{cid}").json()["messages"]
         assert deployed and exits == [updater.RESTART_CODE]
         assert any("Jarvis 앱에 반영" in m["content"] for m in msgs)
+
+
+def test_image_upload_and_attach(env):
+    import base64
+    c, _ = env
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 50
+    r = c.post("/api/uploads", json={"name": "s.png", "data": "data:image/png;base64," + base64.b64encode(png).decode()}).json()
+    assert r["file"].endswith(".png") and Path(r["path"]).read_bytes() == png
+    assert c.get(f"/api/uploads/{r['file']}").content == png
+    assert c.get("/api/uploads/..%2Fjarvis.db").status_code == 404
+    assert c.post("/api/uploads", json={"data": base64.b64encode(b"MZ evil exe").decode()}).status_code == 400
+    cid = c.post("/api/conversations").json()["id"]
+    c.post(f"/api/conversations/{cid}/messages", json={"content": "", "images": [r["file"], "zzzz.png"], "mode": "chat"})
+    for _ in range(50):
+        d = c.get(f"/api/conversations/{cid}").json()
+        if d["messages"][-1]["status"] == "done":
+            break
+        time.sleep(0.1)
+    u = d["messages"][0]["content"]
+    assert u.startswith("(이미지)") and f"[첨부 이미지: {r['path']}]" in u and "zzzz" not in u
+    assert d["messages"][-1]["status"] == "done"
