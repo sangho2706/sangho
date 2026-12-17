@@ -43,8 +43,9 @@ SYSTEM = """당신은 사용자의 PC에서 돌아가는 개인 비서 'Jarvis'�
 [기타]
 - 입력은 음성 인식 결과일 수 있어 오타·끊김이 있습니다. 문맥으로 보정하세요. 명백히 당신에게 한 말이 아닌 잡담·주변 소리면
   '(명령이 아닌 것 같아 무시했어요)' 한 줄만 답하세요.
-- Jarvis 앱 자체의 설치 폴더({app_dir})와 데이터 폴더({home})는 자동 업데이트로 관리됩니다. 수정하거나 프로젝트로 등록하지 마세요.
-  Jarvis 앱 자체를 고치고 싶다는 요청이면, 앱 개선은 업데이트로 배포되니 개발 채팅(Claude Code)에 요청 내용을 전달해 달라고 짧게 안내하세요.
+- Jarvis 앱 자체(이 채팅 화면, 음성, 버튼, 기능 등)를 고쳐 달라는 요청도 당신이 직접 처리합니다. "못 한다/개발자에게 전달하라"고 하지 마세요.
+  mcp__jarvis__jarvis_self_project 로 Jarvis 소스 프로젝트를 준비·지정하고, 소스를 읽어 원인과 고칠 곳을 찾은 뒤 start_task 로 작업을 시작하세요.
+  병합되면 Jarvis 에 자동 반영되고 재시작됩니다. 설치 폴더({app_dir})와 데이터 폴더({home})를 직접 수정하지는 마세요.
 - 이 PC의 OS: {os}. 현재 작업 폴더: {cwd}"""
 
 
@@ -141,6 +142,9 @@ def is_protected_path(path: str | Path) -> str | None:
     """프로젝트로 등록하면 안 되는 폴더면 이유를 돌려준다(Jarvis 자신/데이터 폴더/홈/드라이브 루트)."""
     from .config import HOME
     from .updater import APP_DIR
+    from .selfdev import is_self
+    if is_self(path):
+        return None  # Jarvis 자기 소스 저장소(~/.jarvis/self)는 등록 가능
     p = os.path.normcase(os.path.realpath(str(path)))
     for root, why in ((APP_DIR, "Jarvis 앱 설치 폴더(자동 업데이트가 멈추게 됨)"), (HOME, "Jarvis 데이터 폴더")):
         r = os.path.normcase(os.path.realpath(str(root)))

@@ -41,7 +41,8 @@ def is_dev_checkout() -> bool:
 
 def check() -> dict:
     cur, new = local_sha(), remote_sha()
-    return {"current": cur[:7] or "알 수 없음", "latest": new[:7], "available": bool(new) and new != cur, "dev": is_dev_checkout()}
+    return {"current": cur[:7] or "알 수 없음", "latest": new[:7], "available": bool(new) and new != cur, "dev": is_dev_checkout(),
+            "note": NOTE}
 
 
 def apply_zip(data: bytes, app_dir: Path = APP_DIR) -> bool:
@@ -66,10 +67,30 @@ def apply_zip(data: bytes, app_dir: Path = APP_DIR) -> bool:
     return req_changed
 
 
+NOTE = ""  # 마지막 업데이트 관련 안내(충돌 등)
+
+
 def update() -> bool:
-    """새 버전이 있으면 적용하고 True. 실패/최신이면 False."""
+    """새 버전이 있으면 적용하고 True. 실패/최신이면 False.
+    Git 이 있으면 ~/.jarvis/self 저장소에 GitHub 최신을 병합해 반영(Jarvis 로 직접 고친 내용 유지), 없으면 zip 으로 교체."""
+    global NOTE
     if is_dev_checkout():
         return False
+    from . import selfdev
+    if selfdev.available():
+        try:
+            r = selfdev.sync_upstream()
+            NOTE = r["conflict"]
+            if r["conflict"]:
+                print(f"[Jarvis] {r['conflict']}", flush=True)
+                return False
+            if r["remote"] and r["remote"] != local_sha():
+                selfdev.deploy()
+                VERSION_FILE.write_text(r["remote"])
+                return True
+            return False
+        except Exception as e:  # noqa: BLE001 - git 경로가 실패하면 zip 방식으로
+            print(f"[Jarvis] git 업데이트 실패, zip 방식으로 시도: {e}", flush=True)
     new = remote_sha()
     if not new or new == local_sha():
         return False

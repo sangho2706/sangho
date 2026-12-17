@@ -19,6 +19,7 @@ from . import context, gitops
 from .agent import SDKAgent
 from .bus import Bus
 from .chat import ChatError, default_chat, to_api_messages, transcript
+from . import updater
 from .assistant import Assistant, JTool, dump, is_protected_path
 from .config import CHAT_MODELS, EFFORTS, HOME, IMPL_MODELS, get_token, os_info
 from .db import DB
@@ -468,6 +469,16 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
             return await asyncio.to_thread(sessions.read, str(a.get("session") or ""), int(a.get("max_chars") or 15000),
                                            str(a.get("query") or ""))
 
+        async def self_project(a):
+            from . import selfdev
+            path = await asyncio.to_thread(selfdev.ensure_clone)
+            p = db.one("SELECT * FROM projects WHERE path=?", (str(Path(path).resolve()),))
+            if not p:
+                p = await register_project(selfdev.NAME, str(path))
+            db.update("projects", p["id"], test_command=selfdev.test_command(), memory=p.get("memory") or selfdev.NOTE)
+            point(p["id"], "Jarvis 앱 자체 수정")
+            return (f"Jarvis 소스 프로젝트 준비됨: id={p['id']} 경로={path}\n{selfdev.NOTE}\n테스트 명령: {selfdev.test_command()}")
+
         S = lambda **p: {"type": "object", "properties": p, "required": []}
         st, it, arr = {"type": "string"}, {"type": "integer"}, {"type": "array", "items": {"type": "string"}}
         return [
@@ -479,6 +490,8 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
             JTool("read_claude_session", "작업 항목 하나의 실제 대화 내용(사용자 요청과 Claude 답, 도구 사용 요약)을 읽는다. session 은 id(앞 8자 가능) 또는 제목 일부. "
                   "길면 최근 부분 위주, query 를 주면 그 단어가 나온 대목 위주.",
                   {"type": "object", "properties": {"session": st, "query": st, "max_chars": it}, "required": ["session"]}, read_session),
+            JTool("jarvis_self_project", "Jarvis 앱 자신을 고칠 때: Jarvis 소스 저장소를 준비(처음이면 GitHub에서 받음)하고 이 대화의 프로젝트로 지정. "
+                  "이후 소스를 읽고 start_task 로 작업. 병합되면 Jarvis 에 자동 반영·재시작.", S(), self_project),
             JTool("register_project", "PC의 기존 폴더를 프로젝트로 등록하고 이 대화의 프로젝트로 지정(이미 등록돼 있으면 지정만). git이 아니면 사용자 승인 후 초기화.",
                   {"type": "object", "properties": {"path": st, "name": st}, "required": ["path"]}, register),
             JTool("create_project", "작업 폴더에 새 빈 프로젝트(git 포함)를 만들고 지정.", {"type": "object", "properties": {"name": st}, "required": ["name"]}, create),
@@ -556,7 +569,36 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
         mid = db.x("INSERT INTO messages(conv_id,role,content,status,created) VALUES(?,?,?,?,?)", (t["conv_id"], "assistant", txt, "done", db.now()))
         bus.publish({"type": "chat.done", "conv_id": t["conv_id"], "msg_id": mid})
 
-    orch.on_status = notify_task
+    def restart_when_idle(delay=3.0):
+        loop = asyncio.get_event_loop()
+
+        def go():
+            if orch.running or streaming:
+                loop.call_later(10, go)  # 진행 중인 작업/대답이 끝난 뒤 재시작
+                return
+            os._exit(updater.RESTART_CODE)
+        loop.call_later(delay, go)
+
+    def on_status(t):
+        notify_task(t)
+        p = db.one("SELECT path FROM projects WHERE id=?", (t["project_id"],))
+        from . import selfdev
+        if t["status"] != "merged" or not p or not selfdev.is_self(p["path"]):
+            return
+        if updater.is_dev_checkout():
+            txt = "ℹ 개발용 설치라 자동 반영은 건너뛰었어요."
+        else:
+            try:
+                selfdev.deploy()
+                txt = "🔄 Jarvis 앱에 반영했어요. 잠시 뒤 자동으로 다시 시작합니다(화면은 자동으로 다시 연결돼요)."
+                restart_when_idle()
+            except Exception as e:  # noqa: BLE001
+                txt = f"⚠ Jarvis 앱 반영 실패: {e}"
+        if t.get("conv_id"):
+            mid = db.x("INSERT INTO messages(conv_id,role,content,status,created) VALUES(?,?,?,?,?)", (t["conv_id"], "assistant", txt, "done", db.now()))
+            bus.publish({"type": "chat.done", "conv_id": t["conv_id"], "msg_id": mid})
+
+    orch.on_status = on_status
 
     @app.post("/api/conversations/{cid}/messages", dependencies=[api])
     async def send(cid: int, m: Msg):
@@ -731,7 +773,6 @@ def create_app(db_path=None, chat=None, agent=None, token=None, pc=None, assista
         await orch.discard(tid); return {"ok": True}
 
     # ---------------- 업데이트
-    from . import updater
 
     @app.get("/api/update", dependencies=[api])
     @guarded

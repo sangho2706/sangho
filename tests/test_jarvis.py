@@ -12,6 +12,11 @@ from jarvis.agent import AgentResult
 from jarvis.server import create_app
 
 
+import sys
+EXISTS_HELLO = f'"{sys.executable}" -c "import os,sys; sys.exit(0 if os.path.exists(\'hello.txt\') else 1)"'
+POSIX = pytest.mark.skipif(os.name == "nt", reason="POSIX 경로/심볼릭 링크 전용")
+
+
 class FakeChat:
     async def stream(self, model, ctx, msgs):
         for w in ["안녕", "하세요 ", "(" + model + ")"]:
@@ -19,7 +24,7 @@ class FakeChat:
 
     async def spec(self, model, ctx, msgs):
         return {"title": "파일 추가", "goal": "hello.txt 추가", "scope": ["hello.txt"], "steps": ["작성"],
-                "acceptance": ["파일 존재"], "out_of_scope": ["기타"], "test_command": "test -f hello.txt"}
+                "acceptance": ["파일 존재"], "out_of_scope": ["기타"], "test_command": EXISTS_HELLO}
 
     async def memory(self, model, ctx, msgs, old):
         return old + "\n- 결정: hello"
@@ -54,7 +59,7 @@ class FakeAssistant:
             p = next((p for p in ps if p["name"] in last), None)
             if p:
                 yield await tl["start_task"]({"project_id": p["id"], "title": "파일 추가", "goal": "hello.txt 추가",
-                                              "scope": ["hello.txt"], "test_command": "test -f hello.txt"})
+                                              "scope": ["hello.txt"], "test_command": EXISTS_HELLO})
                 return
         for w in ["안녕", "하세요 ", "(" + model + ")"]:
             yield w
@@ -249,8 +254,9 @@ def test_guard_paths(tmp_path):
     assert guard.check_tool("Read", {"file_path": "a.py"}, tmp_path, True) is None
     assert guard.check_tool("mcp__x", {}, tmp_path, False)
     assert guard.check_tool("Bash", {"command": "rm a.txt"}, tmp_path, True)  # plan: 읽기전용만
-    (tmp_path / "link").symlink_to("/etc")
-    assert guard.check_tool("Read", {"file_path": "link/passwd"}, tmp_path, False)
+    if os.name != "nt":
+        (tmp_path / "link").symlink_to("/etc")
+        assert guard.check_tool("Read", {"file_path": "link/passwd"}, tmp_path, False)
 
 
 def test_subscription_helpers():
@@ -686,3 +692,88 @@ def test_claude_sessions_read(tmp_path, monkeypatch):
     assert "아이콘도 넣어줘" in sessions.read("exe 빌드") and "meta" not in txt
     with pytest.raises(ValueError):
         sessions.read("없는작업")
+
+
+def _g(cwd, *a):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd, check=True, capture_output=True)
+
+
+def test_selfdev_deploy(tmp_path):
+    from jarvis import selfdev
+    src, app = tmp_path / "src", tmp_path / "app"
+    (src / "jarvis" / "web").mkdir(parents=True); (app / "jarvis" / "web").mkdir(parents=True)
+    (src / "jarvis" / "a.py").write_text("new"); (src / "jarvis" / "web" / "app.js").write_text("js2")
+    (src / "JARVIS.md").write_text("doc"); (src / "status.md").write_text("no")
+    (app / "jarvis" / "a.py").write_text("old"); (app / "jarvis" / "gone.py").write_text("x"); (app / "jarvis" / "keep.dat").write_text("d")
+    (src / "requirements.txt").write_text("x\n"); (app / "requirements.txt").write_text("x\n")
+    assert selfdev.deploy(src, app) is False
+    assert (app / "jarvis" / "a.py").read_text() == "new" and (app / "jarvis" / "web" / "app.js").read_text() == "js2"
+    assert not (app / "jarvis" / "gone.py").exists() and (app / "jarvis" / "keep.dat").exists()
+    assert (app / "JARVIS.md").read_text() == "doc" and not (app / "status.md").exists()
+
+
+def test_selfdev_sync_merges_and_keeps_local(tmp_path, monkeypatch):
+    from jarvis import selfdev
+    origin, up, me = tmp_path / "origin.git", tmp_path / "up", tmp_path / "self"
+    subprocess.run(["git", "init", "--bare", "-b", selfdev.BRANCH, str(origin)], check=True, capture_output=True)
+    subprocess.run(["git", "clone", str(origin), str(up)], check=True, capture_output=True)
+    _g(up, "checkout", "-b", selfdev.BRANCH)
+    (up / "a.txt").write_text("1\n2\n3\n"); (up / "b.txt").write_text("b\n")
+    _g(up, "add", "-A"); _g(up, "commit", "-m", "i"); _g(up, "push", "origin", selfdev.BRANCH)
+    subprocess.run(["git", "clone", "-b", selfdev.BRANCH, str(origin), str(me)], check=True, capture_output=True)
+    monkeypatch.setattr(selfdev, "SELF", me)
+    monkeypatch.setattr(selfdev, "_git", lambda *a, cwd=me, check=True, timeout=180: subprocess.run(
+        ["git", *a], cwd=cwd, capture_output=True, text=True, check=check).stdout)
+    (me / "b.txt").write_text("b mine\n"); _g(me, "commit", "-am", "local")             # Jarvis 로 고친 내용
+    (up / "a.txt").write_text("1\n2 up\n3\n"); _g(up, "commit", "-am", "u"); _g(up, "push")  # 개발자 업데이트
+    r = selfdev.sync_upstream()
+    assert r["changed"] and not r["conflict"]
+    assert (me / "a.txt").read_text() == "1\n2 up\n3\n" and (me / "b.txt").read_text() == "b mine\n"
+    assert selfdev.sync_upstream()["changed"] is False
+    (me / "a.txt").write_text("1\n2 mine\n3\n"); _g(me, "commit", "-am", "l2")
+    (up / "a.txt").write_text("1\n2 up2\n3\n"); _g(up, "commit", "-am", "u2"); _g(up, "push")
+    r = selfdev.sync_upstream()
+    assert r["conflict"] and (me / "a.txt").read_text() == "1\n2 mine\n3\n"              # 충돌 시 내 수정 유지
+    assert not (me / ".git" / "MERGE_HEAD").exists()
+
+
+def test_self_project_merge_deploys_and_restarts(tmp_path, monkeypatch):
+    from jarvis import selfdev, updater
+    monkeypatch.setattr("jarvis.config.HOME", tmp_path / "home")
+    monkeypatch.setattr("jarvis.tasks.HOME", tmp_path / "home")
+    me = tmp_path / "home" / "self"
+    me.mkdir(parents=True); (me / "a.txt").write_text("a\n")
+    _g(me, "init", "-b", "main"); _g(me, "add", "-A"); _g(me, "commit", "-m", "i")
+    monkeypatch.setattr(selfdev, "SELF", me)
+    monkeypatch.setattr(selfdev, "ensure_clone", lambda: me)
+    deployed, exits = [], []
+    monkeypatch.setattr(selfdev, "deploy", lambda *a, **k: deployed.append(1) or False)
+    monkeypatch.setattr(updater, "is_dev_checkout", lambda: False)
+    monkeypatch.setattr(os, "_exit", lambda code: exits.append(code))
+
+    class SelfAssistant:
+        async def stream(self, model, prompt, cwd, ask, *, context="", tools=None, protect=None):
+            tl = {t.name: t.handler for t in tools}
+            if "jarvis_self_project" not in tl:
+                yield "no tool"; return
+            out = await tl["jarvis_self_project"]({})
+            pid = int(out.split("id=")[1].split()[0])
+            yield await tl["start_task"]({"project_id": pid, "title": "이미지 붙여넣기", "goal": "hello"})
+
+    app = create_app(db_path=tmp_path / "x.db", chat=FakeChat(), agent=FakeAgent(), token="tok", assistant=SelfAssistant())
+    with TestClient(app, headers={"Authorization": "Bearer tok"}) as c:
+        cid = c.post("/api/conversations").json()["id"]
+        d = _say(c, cid, "채팅창에 이미지 붙여넣기 되게 해줘")
+        assert "작업 #" in d["messages"][-1]["content"] and d["project_name"] == selfdev.NAME
+        p = c.get("/api/projects").json()[0]
+        assert "pytest" in p["test_command"]
+        tid = c.get(f"/api/projects/{p['id']}/tasks").json()[0]["id"]
+        wait(c, tid, "review")
+        assert c.post(f"/api/tasks/{tid}/merge").status_code == 200
+        for _ in range(60):
+            if exits:
+                break
+            time.sleep(0.1)
+        msgs = c.get(f"/api/conversations/{cid}").json()["messages"]
+        assert deployed and exits == [updater.RESTART_CODE]
+        assert any("Jarvis 앱에 반영" in m["content"] for m in msgs)
